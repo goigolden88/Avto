@@ -78,6 +78,7 @@ export function Plans() {
           <EntryForm
             initial={mode.draft}
             cars={log.data.cars}
+            entries={log.data.entries}
             currency={log.data.currency}
             // План — из базы, а не с экрана: его могли поправить или уже сделать на другом устройстве.
             onSaved={async (entry) => db.putMany('plans', completePlan((await db.get('plans', plan.id)) ?? plan, entry, ulid(), nowIso()))}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { db } from '../app/core.ts'
 import type { Car, Entry } from '../app/model.ts'
 import { activeCars, MISSING_CAR } from '../modules/log/cars.ts'
@@ -9,6 +9,7 @@ import {
   KIND_FIELDS,
   KIND_LABELS,
   KINDS,
+  odometerWarning,
   TANK_FULL,
   TANK_MARKS,
   withCar,
@@ -47,7 +48,8 @@ const NUMBER_FIELDS: readonly KindField[] = ['liters', 'price', 'amount', 'odome
  * (`KIND_FIELDS`); дата и примечание — у всех. У заправки под числами
  * видно, какое посчитается и каким, а три несходящихся числа дают
  * предупреждение — сохраняется всё равно, как введено (Р-06). Бак до и
- * после — процентами, по желанию (Р-25).
+ * после — процентами, по желанию (Р-25). Пробег, который не сходится
+ * с соседними записями машины, — тоже предупреждение, под полем (Р-33).
  *
  * Чего не хватает, видно после первого «Сохранить»: кричать «нет суммы»
  * на пустой форме, которую только открыли, незачем.
@@ -56,6 +58,7 @@ export function EntryForm({
   initial,
   base,
   cars,
+  entries,
   currency,
   onSaved,
   onDone,
@@ -65,6 +68,8 @@ export function EntryForm({
   base?: Entry
   /** Живые машины, и в архиве тоже: у правки старой записи машина могла уйти в архив. */
   cars: readonly Car[]
+  /** Весь журнал, а не показанное отбором: с ним сверяется пробег. */
+  entries: readonly Entry[]
   currency: string
   /** Запись сохранена — до `onDone`: «Сделано» у плана ставит ему дату и ссылку на запись (Р-28). */
   onSaved?: (entry: Entry) => Promise<unknown>
@@ -79,6 +84,7 @@ export function EntryForm({
   const [newId] = useState(ulid)
 
   const check = checkDraft(draft)
+  const odometerNote = odometerWarning(draft, base?.id ?? newId, entries, today())
   const fuelOf = (carId: string) => cars.find((car) => car.id === carId)?.fuel
 
   // В выборе — активные машины. Машина записи, ушедшая в архив или ещё не
@@ -202,17 +208,20 @@ export function EntryForm({
       const key = field as 'liters' | 'price' | 'amount' | 'odometer' | 'consumption'
       const computed = check.computed?.field === key ? check.computed : null
       return (
-        <label key={field} className="field">
-          <span>{key === 'amount' || key === 'price' ? `${label}, ${currency}` : label}</span>
-          <input
-            name={key}
-            value={draft[key]}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder={computed ? `посчитается: ${formatNumber(computed.value)}` : undefined}
-            onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
-          />
-        </label>
+        <Fragment key={field}>
+          <label className="field">
+            <span>{key === 'amount' || key === 'price' ? `${label}, ${currency}` : label}</span>
+            <input
+              name={key}
+              value={draft[key]}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder={computed ? `посчитается: ${formatNumber(computed.value)}` : undefined}
+              onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+            />
+          </label>
+          {key === 'odometer' && odometerNote && <p className="warning">{odometerNote}</p>}
+        </Fragment>
       )
     }
 

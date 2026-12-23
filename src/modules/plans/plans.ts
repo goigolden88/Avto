@@ -19,7 +19,7 @@ import { addMonths, formatDateLoose, isDateStr, lastDayOf, monthOf, type DateStr
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
 import { newDraft, withKind, type EntryDraft } from '../log/entries.ts'
 import { formatNumber, numberInput, parseNumber } from '../log/numbers.ts'
-import { lastTaken } from '../log/odometer.ts'
+import { lastTaken, readingDay } from '../log/odometer.ts'
 
 // ─── Форма ─────────────────────────────────────────────────────────────────
 
@@ -280,12 +280,6 @@ export type Reading = { odometer: number; date: DateStr }
 export function lastReading(carId: string, entries: readonly Entry[]): Reading | null {
   const last = lastTaken(carId, entries)
   return last && { odometer: last.km, date: last.date }
-}
-
-/** День показания коротко: в год `day` — «12.10», в другой — «12.10.2025». */
-function readingDay(date: DateStr, day: DateStr): string {
-  const full = formatDateLoose(date)
-  return date.slice(0, 4) === day.slice(0, 4) ? full.slice(0, 5) : full
 }
 
 /**

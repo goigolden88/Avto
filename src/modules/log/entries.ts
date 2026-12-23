@@ -15,6 +15,7 @@ import type { Entry, EntryKind } from '../../app/model.ts'
 import { isDateStr } from '../../shared/core/dates.ts'
 import { fuelMissingText, solveFuel, type FuelField } from './fuel.ts'
 import { formatMoney, formatNumber, numberInput, parseNumber } from './numbers.ts'
+import { conflictOf, conflictText, parseOdometer } from './odometer.ts'
 
 /** Порядок видов — в выборе вида и в отборе. */
 export const KINDS: readonly EntryKind[] = ['fuel', 'wash', 'repair', 'fine', 'other']
@@ -275,7 +276,8 @@ function parseNumbers(draft: EntryDraft): Parsed {
   const errors: string[] = []
   for (const field of NUMBER_FIELDS) {
     if (!fields.includes(field)) continue
-    const value = parseNumber(draft[field])
+    // У пробега «48.210» — тысячи, у литров и цены «61,730» — дробь (Р-33).
+    const value = field === 'odometer' ? parseOdometer(draft[field]) : parseNumber(draft[field])
     if (value === undefined) continue
     const label = fieldLabel(field, draft.kind)
     if (Number.isNaN(value)) errors.push(`${label} — не число`)
@@ -336,6 +338,20 @@ export function checkDraft(draft: EntryDraft): DraftCheck {
   }
 
   return { errors, computed, expectedAmount }
+}
+
+/**
+ * Предупреждение под полем пробега (Р-33): число не сходится с соседними
+ * записями машины. Не запрет — сохранится, как введено. `id` — записи,
+ * которую правят, или новой: своя прежняя цифра соседом не считается; `day` —
+ * сегодня. У вида нет пробега, поле пустое, не число или дата не дата — пусто.
+ */
+export function odometerWarning(draft: EntryDraft, id: string, entries: readonly Entry[], day: string): string {
+  if (!KIND_FIELDS[draft.kind].includes('odometer') || !isDateStr(draft.date)) return ''
+  const km = parseOdometer(draft.odometer)
+  if (km === undefined || Number.isNaN(km)) return ''
+  const conflict = conflictOf({ id, date: draft.date, km }, draft.carId, entries)
+  return conflict ? conflictText(conflict, day) : ''
 }
 
 export type EntryResult = { ok: true; entry: Entry } | { ok: false; errors: string[] }

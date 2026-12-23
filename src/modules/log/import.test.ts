@@ -156,6 +156,17 @@ describe('импорт журнала — разбор разделов', () => 
       odometer: 6100,
     })
   })
+
+  it('пробег строкой «48.900» — тысячи, числом 48.9 — как есть (Р-33)', () => {
+    const odometer = (value: unknown) => entries(plan({ wash: [{ date: '2025-04-02', amount: 500, odometer: value }] }))[0]?.odometer
+    expect(odometer('48.900')).toBe(48_900)
+    expect(odometer('48,900')).toBe(48_900)
+    expect(odometer(48.9)).toBe(48.9)
+    expect(odometer(48_900)).toBe(48_900)
+    expect(odometer('0')).toBe(0)
+    expect(odometer('48.9001')).toBeUndefined()
+    expect(odometer('-5')).toBeUndefined()
+  })
 })
 
 describe('импорт журнала — что не разобрано', () => {
@@ -282,6 +293,33 @@ describe('повторный импорт', () => {
     expect(plan({ wash: SAMPLE.wash }, base({ entries: [{ ...existing, amount: 501 }] })).skipped).toBe(0)
     expect(plan({ wash: SAMPLE.wash }, base({ entries: [{ ...existing, deleted: true }] })).skipped).toBe(0)
     expect(plan({ wash: SAMPLE.wash }, base({ entries: [existing] })).skipped).toBe(1)
+  })
+
+  describe('две мойки одного дня по одной цене (Р-33)', () => {
+    const wash = (...list: (number | string | undefined)[]) => ({
+      wash: list.map((odometer) => ({ date: '2025-03-20', amount: 500, ...(odometer === undefined ? {} : { odometer }) })),
+    })
+    const odometers = (result: ReturnType<typeof plan>) => entries(result).map((each) => each.odometer)
+
+    it('разный вписанный пробег — добавятся обе', () => {
+      const result = plan(wash(48_100, '48.160'))
+      expect(odometers(result)).toEqual([48_100, 48_160])
+      expect(result.skipped).toBe(0)
+    })
+
+    it('одинаковый или нет хотя бы у одной — повтор', () => {
+      expect(plan(wash(48_100, '48.100')).skipped).toBe(1)
+      expect(odometers(plan(wash(48_100, undefined)))).toEqual([48_100])
+      expect(odometers(plan(wash(undefined, 48_100)))).toEqual([undefined])
+      expect(plan(wash(48_100, 48_160, 48_100)).skipped).toBe(1)
+    })
+
+    it('тот же файл ещё раз — ноль, и после исправления пробега в базе — тоже', () => {
+      const first = entries(plan(wash(48_100, 48_160)))
+      expect(plan(wash(48_100, 48_160), base({ entries: first }))).toMatchObject({ added: [], skipped: 2 })
+      const fixed = first.map((each, i) => (i === 0 ? { ...each, odometer: 48_110 } : each))
+      expect(plan(wash(48_100, 48_160), base({ entries: fixed }))).toMatchObject({ added: [], skipped: 2 })
+    })
   })
 
   it('заправка без суммы в файле совпадает по посчитанной сумме', () => {

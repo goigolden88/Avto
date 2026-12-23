@@ -9,6 +9,7 @@ import {
   KIND_LABELS,
   KINDS,
   newDraft,
+  odometerWarning,
   sortEntries,
   TANK_LESS,
   TANK_MARKS,
@@ -235,6 +236,56 @@ describe('запись из формы', () => {
       amount: '2583,49',
       price: '',
     })
+  })
+})
+
+describe('пробег в форме — Р-33', () => {
+  const wash = (fields: Partial<EntryDraft>) => fuel({ kind: 'wash', amount: '500', ...fields })
+  const odometerOf = (draft: EntryDraft, base?: Entry) => {
+    const result = buildEntry(draft, base, 'E9', at)
+    return result.ok ? result.entry.odometer : result.errors
+  }
+
+  it('«48.210» и «48,210» — тысячи, а у литров и цены три знака — дробь', () => {
+    expect(odometerOf(wash({ odometer: '48.210' }))).toBe(48_210)
+    expect(odometerOf(wash({ odometer: '48,210' }))).toBe(48_210)
+    expect(odometerOf(wash({ odometer: '48.2105' }))).toEqual(['Пробег, км — не число'])
+    expect(buildEntry(fuel({ liters: '61,730', price: '55,125' }), undefined, 'E9', at)).toMatchObject({
+      ok: true,
+      entry: { liters: 61.73, price: 55.125 },
+    })
+  })
+
+  it('старая запись с дробным пробегом открывается и сохраняется как была', () => {
+    for (const odometer of [48_210.5, 48.21]) {
+      const base = entry('E1', { odometer })
+      expect(odometerOf(draftOf(base), base)).toBe(odometer)
+    }
+  })
+
+  const list = [entry('E1', { date: '2026-10-01', odometer: 49_000 }), entry('E2', { date: '2026-10-20', odometer: 50_000 })]
+  const warning = (fields: Partial<EntryDraft>, id = 'E9') => flat(odometerWarning(wash(fields), id, list, day))
+
+  it('предупреждение — по числу, дате и машине черновика; сохранить не мешает', () => {
+    expect(warning({ odometer: '495000' })).toContain('01.10 — 49 000 км, 20.10 — 50 000 км')
+    expect(odometerOf(wash({ odometer: '495000' }))).toBe(495_000)
+    expect(warning({ odometer: '49.500' })).toBe('')
+    expect(warning({ odometer: '49.50' })).toContain('Не сходится')
+    expect(warning({ odometer: '50 500' })).toContain('20.10 — 50 000 км')
+    expect(warning({ odometer: '50 500', date: '2026-10-25' })).toBe('')
+    expect(warning({ odometer: '495000', carId: 'C2' })).toBe('')
+  })
+
+  it('правка: своя прежняя цифра — не сосед', () => {
+    expect(warning({ odometer: '5000', date: '2026-10-20' }, 'E2')).toContain('Не сходится с соседней записью: 01.10')
+    expect(warning({ odometer: '49 100', date: '2026-10-20' }, 'E2')).toBe('')
+  })
+
+  it('у штрафа, без числа, с не числом и без даты — ничего', () => {
+    expect(warning({ kind: 'fine', odometer: '495000' })).toBe('')
+    expect(warning({ odometer: '' })).toBe('')
+    expect(warning({ odometer: 'много' })).toBe('')
+    expect(warning({ odometer: '495000', date: '' })).toBe('')
   })
 })
 
