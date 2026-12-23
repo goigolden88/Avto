@@ -19,6 +19,7 @@ import { addMonths, formatDateLoose, isDateStr, lastDayOf, monthOf, type DateStr
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
 import { newDraft, withKind, type EntryDraft } from '../log/entries.ts'
 import { formatNumber, numberInput, parseNumber } from '../log/numbers.ts'
+import { lastTaken } from '../log/odometer.ts'
 
 // ─── Форма ─────────────────────────────────────────────────────────────────
 
@@ -272,18 +273,13 @@ export function planCarOptions(cars: readonly Car[], carId: string): { id: strin
 export type Reading = { odometer: number; date: DateStr }
 
 /**
- * Последний пробег машины по журналу: живая запись этой машины с одометром,
- * самая поздняя по дате, в один день — позже внесённая (id — ULID). Записи
- * с испорченной датой не берутся: у показания должен быть день. Нет — null.
+ * Последний пробег машины по журналу — последнее взятое показание, тем же
+ * правилом, что «Итоги» (Р-32, `log/odometer.ts`): самое позднее по дате, в
+ * один день — большее; не сошедшееся с соседними не берётся. Нет — null.
  */
 export function lastReading(carId: string, entries: readonly Entry[]): Reading | null {
-  let last: Entry | undefined
-  for (const entry of entries) {
-    if (entry.deleted || entry.carId !== carId) continue
-    if (typeof entry.odometer !== 'number' || !Number.isFinite(entry.odometer) || !isDateStr(entry.date)) continue
-    if (!last || entry.date > last.date || (entry.date === last.date && entry.id > last.id)) last = entry
-  }
-  return last && last.odometer !== undefined ? { odometer: last.odometer, date: last.date } : null
+  const last = lastTaken(carId, entries)
+  return last && { odometer: last.km, date: last.date }
 }
 
 /** День показания коротко: в год `day` — «12.10», в другой — «12.10.2025». */

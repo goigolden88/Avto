@@ -1,7 +1,8 @@
 /**
  * Расчёты журнала (Р-07, Р-08, Р-23): км с прошлой заправки и рост цены —
  * для строки заправки; цена километра, траты по видам, средний расход и
- * АЗС подешевле — для блока «Итоги» над журналом.
+ * АЗС подешевле — для блока «Итоги» над журналом. Какие показания одометра
+ * берутся и пробег по ним — `odometer.ts`.
  *
  * Ничего из этого не хранится (Р-09): всё считается при показе из живых
  * записей, и правка или удаление старой записи сразу меняет числа после
@@ -15,7 +16,6 @@ import type { Entry, EntryKind } from '../../app/model.ts'
 import {
   addMonths,
   inPeriod,
-  isDateStr,
   lastDayOf,
   monthOf,
   plural,
@@ -25,6 +25,7 @@ import {
 import { KINDS } from './entries.ts'
 import { filterEntries, rangeOf, type LogFilter } from './filter.ts'
 import { formatMoney, formatNumber, round2 } from './numbers.ts'
+import { odometerIn, odometersOf, type Odometer } from './odometer.ts'
 
 /**
  * Название топлива или АЗС для сравнения: без пробелов по краям и без
@@ -48,9 +49,10 @@ function isNumber(value: number | undefined): value is number {
 
 export type FuelNote = {
   /**
-   * Км с прошлой заправки этой машины, у которой есть одометр. Меньше нуля —
-   * одометр меньше прошлого (опечатка). Null — у этой заправки одометра нет
-   * или прошлой с одометром нет.
+   * Км с прошлой заправки этой машины, чьё показание взято (`odometer.ts`).
+   * Меньше нуля — одометр меньше прошлого: новый щиток или опечатка. Null —
+   * у этой заправки показания нет, прошлой со взятым нет или показание не
+   * сходится с соседними в большую сторону.
    */
   km: number | null
   /**
@@ -61,17 +63,21 @@ export type FuelNote = {
   priceChange: number | null
 }
 
-/** Км с прошлой и рост цены для каждой живой заправки — по её id. */
-export function fuelNotes(entries: readonly Entry[]): Map<string, FuelNote> {
+/**
+ * Км с прошлой и рост цены для каждой живой заправки — по её id. Проходов
+ * два: цена — по порядку внесения, км — по порядку показаний. Одним
+ * порядком их не заменить: с записью без пробега посередине дня «по
+ * километрам, а нет их — по id» противоречит сам себе.
+ */
+export function fuelNotes(
+  entries: readonly Entry[],
+  odometers: ReadonlyMap<string, Odometer> = odometersOf(entries),
+): Map<string, FuelNote> {
   const notes = new Map<string, FuelNote>()
-  const lastOdometer = new Map<string, number>()
   const lastPrice = new Map<string, number>()
   const fuels = entries.filter((entry) => !entry.deleted && entry.kind === 'fuel').sort(byTime)
 
   for (const entry of fuels) {
-    const before = lastOdometer.get(entry.carId)
-    const km = isNumber(entry.odometer) && before !== undefined ? entry.odometer - before : null
-
     const fuel = nameKey(entry.fuel)
     const previous = fuel ? lastPrice.get(fuel) : undefined
     let priceChange: number | null = null
@@ -80,9 +86,24 @@ export function fuelNotes(entries: readonly Entry[]): Map<string, FuelNote> {
       priceChange = round2(entry.price) === round2(previous) ? 0 : ((entry.price - previous) / previous) * 100
     }
 
-    notes.set(entry.id, { km, priceChange })
-    if (isNumber(entry.odometer)) lastOdometer.set(entry.carId, entry.odometer)
+    notes.set(entry.id, { km: null, priceChange })
     if (fuel && isNumber(entry.price)) lastPrice.set(fuel, entry.price)
+  }
+
+  for (const { all, suspects } of odometers.values()) {
+    let before: number | undefined
+    for (const reading of all) {
+      const note = notes.get(reading.id)
+      if (!note) continue
+      const km = before === undefined ? null : reading.km - before
+      if (!suspects.has(reading.id)) {
+        note.km = km
+        before = reading.km
+      } else if (km !== null && km < 0) {
+        // Лишние километры непринятого не показываются, «меньше прошлого» — подсказка, что не так.
+        note.km = km
+      }
+    }
   }
   return notes
 }
@@ -112,12 +133,13 @@ export type CarStats = {
   carId: string
   /** Записей машины в периоде — всех видов. */
   records: number
-  /** Из них с одометром. */
+  /** Из них со взятым показанием одометра (`odometer.ts`). */
   withOdometer: number
+  /** Из них с показанием, которое не сходится с соседними и не взято. */
+  suspects: number
   /**
-   * Пробег за период: последнее показание в периоде минус последнее до
-   * него, а без такого — первое в периоде. Null — показаний меньше двух.
-   * Ноль и меньше — тоже «мало данных», но число остаётся для основания.
+   * Пробег за период по взятым показаниям (`odometerIn`). Null — их меньше
+   * двух. Ноль — тоже «мало данных», но число остаётся для основания.
    */
   distance: number | null
   /** Деньги заправок за период. */
@@ -140,34 +162,14 @@ export type PeriodStats = {
   cars: CarStats[]
 }
 
-type Reading = { date: DateStr; id: string; km: number }
-
-/**
- * Пробег машины за период по показаниям одометра записей любого вида.
- * Общий для «Итогов» и среза итогов (`summary/slice.ts`): правило одно (Р-23).
- */
-export function distanceOf(carId: string, entries: readonly Entry[], range: Period | null): number | null {
-  const readings: Reading[] = []
-  // С кривой датой показание не встать ни до, ни после: в пробег не идёт.
-  for (const entry of [...entries].sort(byTime)) {
-    if (entry.deleted || entry.carId !== carId || !isNumber(entry.odometer) || !isDateStr(entry.date)) continue
-    readings.push({ date: entry.date, id: entry.id, km: entry.odometer })
-  }
-  const inside = range === null ? readings : readings.filter((reading) => inPeriod(reading.date, range))
-  const last = inside.at(-1)
-  if (!last) return null
-  const before = range === null ? undefined : readings.filter((reading) => reading.date < range.from).at(-1)
-  const start = before ?? inside[0]
-  if (!start || start === last) return null
-  return last.km - start.km
-}
-
 /**
  * Итоги за период из отбора: машина и период, вид записи не действует —
  * итоги про машину и период (Р-23).
  */
 export function periodStats(entries: readonly Entry[], filter: LogFilter): PeriodStats {
   const range = rangeOf(filter.period)
+  // По всему журналу, а не по показанному: соседнее показание бывает за периодом.
+  const odometers = odometersOf(entries)
   const shown = filterEntries(entries, { ...filter, kind: null })
 
   const kinds: KindTotal[] = KINDS.map((kind) => {
@@ -180,11 +182,13 @@ export function periodStats(entries: readonly Entry[], filter: LogFilter): Perio
     const own = shown.filter((entry) => entry.carId === carId)
     const fuels = own.filter((entry) => entry.kind === 'fuel')
     const consumption = fuels.map((entry) => entry.consumption).filter(isNumber)
+    const odometer = odometerIn(odometers.get(carId), range)
     return {
       carId,
       records: own.length,
-      withOdometer: own.filter((entry) => isNumber(entry.odometer)).length,
-      distance: distanceOf(carId, entries, range),
+      withOdometer: odometer.taken,
+      suspects: odometer.suspects,
+      distance: odometer.distance,
       fuelMoney: sum(fuels),
       allMoney: sum(own),
       consumption:
@@ -202,7 +206,7 @@ export function sum(entries: readonly Entry[]): number {
   return round2(entries.reduce((total, entry) => total + (isNumber(entry.amount) ? entry.amount : 0), 0))
 }
 
-/** Цена километра. Null — «мало данных»: пробега нет, он нулевой или меньше. */
+/** Цена километра. Null — «мало данных»: пробега нет или он нулевой. */
 export function perKm(money: number, distance: number | null): number | null {
   return distance === null || distance <= 0 ? null : money / distance
 }

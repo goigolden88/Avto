@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { config } from '../app/config.ts'
 import type { Car, Entry, Prefs } from '../app/model.ts'
+import { ALL } from '../modules/log/filter.ts'
+import { periodStats } from '../modules/log/stats.ts'
 import { demoData } from '../screens/demo.ts'
 import type { DateStr } from '../shared/core/dates.ts'
 import { buildSummary, checkSummary, UNKNOWN, type Metric, type SummaryBody } from '../shared/core/summary.ts'
@@ -175,6 +177,26 @@ describe('строки машины', () => {
       value: { unknown: UNKNOWN.notEnough, text: 'пробег по одометру не больше нуля' },
       basis: 'по 2 записям с пробегом из 2',
     })
+  })
+
+  it('лишний ноль в пробеге не берётся: срез даёт то же, что «Итоги» (Р-32)', () => {
+    const entries = [
+      entry('A', 'C1', { date: '2026-08-20', odometer: 48500, amount: 2500 }),
+      entry('B', 'C1', { date: '2026-09-05', odometer: 49000, amount: 2500 }),
+      entry('C', 'C1', { date: '2026-09-20', odometer: 495000, amount: 2500 }),
+      entry('D', 'C1', { date: '2026-10-05', odometer: 50000, amount: 2500 }),
+    ]
+    const typo = summary({ ...DATA, entries }, DAY)
+    for (const [index, month] of [[2, '2026-09'], [3, '2026-10']] as const) {
+      const metrics = metricsOf(typo, index)
+      const totals = periodStats(entries, { ...ALL, period: { kind: 'month', month } }).cars[0]!
+      expect(row(metrics, 'car.C1.km')?.value).toEqual({ n: totals.distance, unit: 'km' })
+    }
+    const september = metricsOf(typo, 2)
+    expect(row(september, 'car.C1.km')).toMatchObject({ value: { n: 500 }, basis: 'по 1 записи с пробегом из 2' })
+    // 5 000 ÷ 500 = 10,00.
+    expect(row(september, 'car.C1.kmCost')?.value).toEqual({ money: 1000, currency: 'RUB' })
+    expect(row(metricsOf(typo, 3), 'car.C1.km')?.value).toEqual({ n: 1000, unit: 'km' })
   })
 
   it('ключ — от id машины: переименование меняет подпись, а не ключ', () => {
