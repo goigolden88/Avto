@@ -82,6 +82,7 @@ const SCREENS = [
   { name: 'timer', path: '/routes', title: 'Маршруты', prepare: startTimer, last: true },
   // Длинное слово и сумма от миллиона: в демо их нет, а у человека бывают.
   { name: 'longplan', path: '/plans', title: 'Планы', prepare: addLongPlan, last: true },
+  { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true },
   { name: 'longsum', path: '/', title: 'Авто', prepare: addLongSum, last: true },
 ]
 
@@ -337,13 +338,27 @@ function fill(name, value) {
 
 const LONG_WORD = 'Амортизаторстойкистабилизатора'
 
-/** План с длинным словом; второй вид экрана — план уже есть. */
+/**
+ * План с длинным словом, сроком завтра и ориентиром, до которого по расчёту
+ * пара недель; второй вид экрана — план уже есть.
+ */
 async function addLongPlan() {
   if (await run(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`)) return
   await press('Добавить план')
   await fill('plan-what', LONG_WORD)
+  await press('К дате')
+  await fill('plan-date', '2026-10-22')
+  await fill('plan-odometer', '64000')
   await press('Сохранить')
   await waitFor(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`, 'план с длинным словом')
+}
+
+/** «Что впереди» на «Главной» с длинным словом: план заводится, если его ещё нет. */
+async function openLongAhead() {
+  await openPath('/plans')
+  await addLongPlan()
+  await openPath('/')
+  await waitFor(`document.querySelector('.plans-line')?.innerText.includes(${JSON.stringify(LONG_WORD)})`, 'длинное слово в «Что впереди»')
 }
 
 /** Ремонт на сумму от миллиона; второй вид экрана — запись уже есть. */
