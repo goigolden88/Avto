@@ -3,7 +3,17 @@ import type { Entry } from '../../app/model.ts'
 import { demoData } from '../../screens/demo.ts'
 import { addDays } from '../../shared/core/dates.ts'
 import { ALL, type LogFilter } from './filter.ts'
-import { lastTaken, MAX_KM_PER_DAY, odometerIn, odometersOf, suspectsText } from './odometer.ts'
+import {
+  conflictOf,
+  conflictText,
+  lastTaken,
+  MAX_KM_PER_DAY,
+  odometerIn,
+  odometersOf,
+  parseOdometer,
+  readingDay,
+  suspectsText,
+} from './odometer.ts'
 import { basisText, fuelNotes, fuelNoteText, perKmText, periodStats } from './stats.ts'
 
 /** Неразрывные пробелы `toLocaleString` — обычными, чтобы ожидание читалось. */
@@ -174,6 +184,128 @@ describe('последнее взятое показание', () => {
     expect(lastTaken('C1', fills(withKm(5, 505_000)))).toMatchObject({ km: 50_000, date: '2026-10-05' })
     expect(lastTaken('C1', fills([['2026-10-10', 40_520], ['2026-10-10', 40_500]]))?.km).toBe(40_520)
     expect(lastTaken('C9', fills(RIGHT))).toBeNull()
+  })
+})
+
+describe('пробег из поля и из импорта — Р-33', () => {
+  it.each([
+    ['48.210', 48_210],
+    ['48,210', 48_210],
+    ['112.340', 112_340],
+    ['1.112.340', 1_112_340],
+    ['1,112,340', 1_112_340],
+    ['48 210', 48_210],
+    ['48 210', 48_210],
+    ['48210', 48_210],
+    ['0', 0],
+    ['48210,5', 48_210.5],
+    ['48210.55', 48_210.55],
+    ['48.21', 48.21],
+    ['48.', 48],
+  ])('«%s» → %d', (input, km) => {
+    expect(parseOdometer(input)).toBe(km)
+  })
+
+  it('пусто — не заполнено; прочее — не число', () => {
+    expect(parseOdometer('')).toBeUndefined()
+    expect(parseOdometer('  ')).toBeUndefined()
+    for (const input of ['много', '-5', '48.2105', '48210.125', '0.125', '1.112,340', '48.210,5', '1.11.340', '48..210', '48.210.']) {
+      expect(parseOdometer(input), input).toBeNaN()
+    }
+  })
+})
+
+describe('предупреждение при вводе — Р-33', () => {
+  /** Ряд без 20.09 — его и вписывают. */
+  const others = fills(RIGHT.filter(([date]) => date !== '2026-09-20'))
+  const check = (date: string, km: number, list: readonly Entry[] = others, id = 'NEW') => {
+    const conflict = conflictOf({ id, date, km }, 'C1', list)
+    return conflict && { dropped: conflict.dropped, km: conflict.neighbours.map((each) => each.km) }
+  }
+
+  it('задним числом между двумя записями: верное — молчит, лишний ноль и потерянная цифра — оба соседа', () => {
+    expect(check('2026-09-20', 49_500)).toBeNull()
+    for (const wrong of [495_000, 4_950, 48.21]) {
+      expect(check('2026-09-20', wrong), String(wrong)).toEqual({ dropped: 'own', km: [49_000, 50_000] })
+    }
+  })
+
+  it('последней записью или первой — сосед один', () => {
+    expect(check('2026-11-05', 510_000)).toEqual({ dropped: 'own', km: [50_500] })
+    expect(check('2026-11-05', 5_100)).toEqual({ dropped: 'own', km: [50_500] })
+    expect(check('2026-07-20', 475_000)).toEqual({ dropped: 'own', km: [48_000] })
+  })
+
+  it('сосед, который сам не взят, не называется', () => {
+    const list = fills([['2026-08-05', 48_000], ['2026-08-15', 52_000], ['2026-08-20', 49_000], ['2026-09-05', 49_500]])
+    expect(result(list).suspects).toEqual([52_000])
+    expect(check('2026-08-10', 485_000, list)).toEqual({ dropped: 'own', km: [48_000, 49_000] })
+  })
+
+  it('первая запись машины — сверять не с чем; чужие, удалённые и без пробега — не соседи', () => {
+    expect(check('2026-09-20', 495_000, [])).toBeNull()
+    const strangers = [
+      entry('X1', '2026-09-05', 49_000, { carId: 'C2' }),
+      entry('X2', '2026-09-05', 49_000, { deleted: true }),
+      entry('X3', '2026-09-05', undefined),
+    ]
+    expect(check('2026-09-20', 495_000, strangers)).toBeNull()
+  })
+
+  it('правка самой себя: своя старая цифра — не сосед', () => {
+    const list = fills(withKm(3, 495_000))
+    expect(check('2026-09-20', 49_500, list, 'E4')).toBeNull()
+    expect(check('2026-09-20', 495_000, list, 'E4')).toEqual({ dropped: 'own', km: [49_000, 50_000] })
+    // Единственная запись машины — менять можно на что угодно.
+    expect(check('2026-09-20', 5, [entry('E1', '2026-09-20', 49_500)], 'E1')).toBeNull()
+  })
+
+  it('заменили щиток: на первой записи предупреждение есть, на второй — нет', () => {
+    const before = fills(DASHBOARD.slice(0, 2))
+    expect(check('2026-01-20', 10, before)).toEqual({ dropped: 'own', km: [150_000] })
+    expect(check('2026-02-01', 500, fills(DASHBOARD.slice(0, 3)))).toBeNull()
+  })
+
+  it('вписанное встаёт в расчёт, а верный сосед из него выпадает — тоже предупреждение, но про соседа', () => {
+    expect(check('2026-09-01', 50_000, fills([['2026-09-05', 49_000]]))).toEqual({ dropped: 'neighbours', km: [49_000] })
+    expect(check('2026-08-25', 49_200, fills(RIGHT))).toEqual({ dropped: 'neighbours', km: [49_000] })
+  })
+
+  it('верное число, с которым нашлась чужая ошибка, — без предупреждения', () => {
+    expect(check('2026-09-20', 49_500, fills([['2026-08-05', 480_000], ['2026-09-05', 49_000]]))).toBeNull()
+  })
+
+  it('предупреждение совпадает с тем, что посчитает журнал после сохранения', () => {
+    for (const km of [4_950, 49_000, 49_500, 50_100, 495_000]) {
+      const own = entry('NEW', '2026-09-20', km)
+      const saved = odometersOf([...others, own]).get('C1')!
+      const conflict = conflictOf({ id: 'NEW', date: own.date, km }, 'C1', others)
+      expect(conflict?.dropped === 'own', String(km)).toBe(saved.suspects.has('NEW'))
+      expect(conflict === null, String(km)).toBe(saved.suspects.size === 0)
+    }
+  })
+
+  it('словами: соседи с датой и километрами, что не войдёт в расчёт', () => {
+    const text = (date: string, km: number, list: readonly Entry[], day = '2026-12-23') =>
+      flat(conflictText(conflictOf({ id: 'NEW', date, km }, 'C1', list)!, day))
+    const tail = 'Заменили щиток — сохраняйте: после следующей записи отсчёт пойдёт заново.'
+    expect(text('2026-09-20', 495_000, others)).toBe(
+      'Не сходится с соседними записями: 05.09 — 49 000 км, 05.10 — 50 000 км. ' +
+        `Проверьте; сохранится, как введено, но в расчёт не войдёт. ${tail}`,
+    )
+    expect(text('2026-11-05', 510_000, others, '2027-01-10')).toBe(
+      'Не сходится с соседней записью: 20.10.2026 — 50 500 км. ' +
+        `Проверьте; сохранится, как введено, но в расчёт не войдёт. ${tail}`,
+    )
+    expect(text('2026-09-01', 50_000, fills([['2026-09-05', 49_000]]))).toBe(
+      'Не сходится с соседней записью: 05.09 — 49 000 км. ' +
+        `Проверьте; сохранится, как введено, но в расчёт не войдёт соседняя запись. ${tail}`,
+    )
+  })
+
+  it('день показания: в этот год — без года', () => {
+    expect(readingDay('2026-10-12', '2026-12-01')).toBe('12.10')
+    expect(readingDay('2025-10-12', '2026-12-01')).toBe('12.10.2025')
   })
 })
 

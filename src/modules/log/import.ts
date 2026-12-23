@@ -11,8 +11,10 @@
  *
  * Правила — те же, что у формы: у заправки два числа из трёх, третье
  * считается и хранится (Р-06); три несходящихся — как есть, с заметкой;
- * топлива нет — топливо машины. «Уже есть» — живая запись той же машины
- * с тем же видом, датой и суммой, в базе или раньше в том же файле.
+ * топлива нет — топливо машины; пробег строкой «48.900» — тысячи (Р-33).
+ * «Уже есть» — живая запись той же машины с тем же видом, датой и суммой,
+ * в базе или раньше в том же файле; внутри файла разный вписанный пробег —
+ * разные записи.
  *
  * Разбор файла и промпт — ядра (`createImporting`); здесь только свои
  * разделы. Чистые функции, без React и без базы.
@@ -40,6 +42,7 @@ import { readCurrency } from '../prefs/prefs.ts'
 import { KIND_FIELDS, KIND_LABELS, KINDS, type KindField } from './entries.ts'
 import { FUEL_FIELD_NAMES, FUEL_FIELDS, FUEL_HINTS, MISMATCH, solveFuel, type FuelField } from './fuel.ts'
 import { formatMoney, formatNumber, round2 } from './numbers.ts'
+import { parseOdometer } from './odometer.ts'
 
 type Plan = ImportPlan<StoreRecord>
 
@@ -226,6 +229,16 @@ function sameKey(carId: string, kind: EntryKind, date: string, amount: number): 
   return `${carId}|${kind}|${date}|${round2(amount)}`
 }
 
+/**
+ * Повтор ли это записи того же файла с тем же ключом (Р-33). Пробег вписан
+ * у обеих и разный — две мойки одного дня, а не повтор; у одной его нет —
+ * различить нечем, повтор. С базой пробег не сравнивается: иначе после его
+ * правки повторная загрузка файла задвоила бы запись.
+ */
+function repeats(odometer: number | undefined, earlier: readonly (number | undefined)[]): boolean {
+  return earlier.some((each) => each === undefined || odometer === undefined || each === odometer)
+}
+
 type Read = { entry: Entry; notes: Note[] } | { issue: Issue }
 
 /**
@@ -291,9 +304,10 @@ function readEntry(
   if (noteText !== null) entry.note = noteText
 
   if (fields.has('odometer') && !absent(raw.odometer)) {
-    const value = numberOf(raw.odometer)
-    // Пробег бывает нулевым у новой машины.
-    if (value !== null && value >= 0) entry.odometer = value
+    // Строку — до `numberOf`: он прочёл бы «48.900» как 48,9.
+    const value = typeof raw.odometer === 'string' ? parseOdometer(raw.odometer) : numberOf(raw.odometer)
+    // Пробег бывает нулевым у новой машины; `NaN` сравнение не проходит.
+    if (typeof value === 'number' && value >= 0) entry.odometer = value
     else note(`${FIELD_NAMES.odometer} «${shown(raw.odometer)}» — не число, поле не загружено`)
   }
 
@@ -343,6 +357,8 @@ export function planLogImport(
   const known = new Set(
     data.entries.filter((each) => !each.deleted).map((each) => sameKey(each.carId, each.kind, each.date, each.amount)),
   )
+  /** Пробеги уже взятых записей этого файла — по ключу. */
+  const inFile = new Map<string, (number | undefined)[]>()
 
   const results: Plan[] = []
   const kinds: readonly string[] = KINDS
@@ -371,11 +387,12 @@ export function planLogImport(
         continue
       }
       const key = sameKey(car.id, kind, read.entry.date, read.entry.amount)
-      if (known.has(key)) {
+      const earlier = inFile.get(key) ?? []
+      if (known.has(key) || repeats(read.entry.odometer, earlier)) {
         skipped += 1
         continue
       }
-      known.add(key)
+      inFile.set(key, [...earlier, read.entry.odometer])
       entries.push(read.entry)
       notes.push(...read.notes)
     }

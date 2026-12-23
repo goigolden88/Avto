@@ -83,6 +83,7 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
           initial={editing.draft}
           base={editing.base}
           cars={cars}
+          entries={entries}
           currency={currency}
           onDone={() => setEditing(null)}
         />

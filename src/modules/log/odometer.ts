@@ -9,11 +9,23 @@
  * запись при этом не меняется. Не лечится удалением одного — это новый
  * отсчёт одометра (заменили щиток): пробег складывается по отрезкам.
  *
+ * Здесь же ввод пробега (Р-33): разбор числа с разделителем тысяч — для формы
+ * и импорта — и предупреждение формы тем же правилом.
+ *
  * Чистые функции, без React и без базы.
  */
 
 import type { Entry } from '../../app/model.ts'
-import { daysBetween, inPeriod, isDateStr, plural, type DateStr, type Period } from '../../shared/core/dates.ts'
+import {
+  daysBetween,
+  formatDateLoose,
+  inPeriod,
+  isDateStr,
+  plural,
+  type DateStr,
+  type Period,
+} from '../../shared/core/dates.ts'
+import { formatNumber, parseNumber } from './numbers.ts'
 
 /** Больше этого за день машина не проезжает: прирост быстрее — опечатка. */
 export const MAX_KM_PER_DAY = 1000
@@ -21,7 +33,29 @@ export const MAX_KM_PER_DAY = 1000
 /** Пометка под записью, чьё показание не взято. */
 export const SUSPECT_TEXT = 'пробег не сходится с соседними записями — проверьте; в расчёт не взят'
 
+/** Разряды одним и тем же знаком: «48.210», «48,210», «1.112.340». */
+const THOUSANDS = /^[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})*$/
+
+/**
+ * Пробег из поля или строки импорта (Р-33). Точка или запятая перед тремя
+ * цифрами — разделитель тысяч: тысячных километра одометр не показывает.
+ * Дробь в одну-две цифры — как у прочих чисел (`parseNumber`), длиннее — не
+ * число. Пустое — `undefined`, не число — `NaN`.
+ */
+export function parseOdometer(input: string): number | undefined {
+  const value = input.replace(/\s/g, '')
+  if (THOUSANDS.test(value)) return Number(value.replace(/[.,]/g, ''))
+  if (/[.,]\d{3,}$/.test(value)) return Number.NaN
+  return parseNumber(value)
+}
+
 export type Reading = { id: string; date: DateStr; km: number }
+
+/** День показания коротко: в год `day` — «12.10», в другой — «12.10.2025». */
+export function readingDay(date: DateStr, day: DateStr): string {
+  const full = formatDateLoose(date)
+  return date.slice(0, 4) === day.slice(0, 4) ? full.slice(0, 5) : full
+}
 
 /** Показания одной машины. */
 export type Odometer = {
@@ -89,6 +123,53 @@ export function odometersOf(entries: readonly Entry[]): Map<string, Odometer> {
 /** Последнее взятое показание машины. Нет — null. */
 export function lastTaken(carId: string, entries: readonly Entry[]): Reading | null {
   return odometersOf(entries.filter((entry) => entry.carId === carId)).get(carId)?.taken.at(-1) ?? null
+}
+
+/** Вписанное в форму показание не сходится с соседними. */
+export type Conflict = {
+  /** Что не войдёт в расчёт: само вписанное — или соседние, которые без него входили. */
+  dropped: 'own' | 'neighbours'
+  /** С какими записями не сходится — по порядку показаний. */
+  neighbours: Reading[]
+}
+
+/**
+ * Сойдётся ли показание с записями машины, когда его сохранят (Р-33): общее
+ * правило по ряду без правящейся записи (`own.id`), но с тем, что в форме.
+ * Правило не всегда отбрасывает вписанное: из двух спорных оно берёт раннее,
+ * и опечатка задним числом выбивает верную соседнюю запись — это тоже повод
+ * предупредить. Сходится или соседей нет — null.
+ */
+export function conflictOf(own: Reading, carId: string, entries: readonly Entry[]): Conflict | null {
+  const rest = odometersOf(entries.filter((entry) => entry.carId === carId && entry.id !== own.id)).get(carId)
+  if (!rest) return null
+  const { all, suspects } = check([...rest.all, own].sort(byReading))
+  const index = all.indexOf(own)
+
+  if (suspects.has(own.id)) {
+    const isTaken = (reading: Reading) => !suspects.has(reading.id)
+    const before = all.slice(0, index).filter(isTaken).at(-1)
+    const after = all.slice(index + 1).find(isTaken)
+    return { dropped: 'own', neighbours: [before, after].filter((each) => each !== undefined) }
+  }
+
+  const neighbours = [all[index - 1], all[index + 1]]
+    .filter((each) => each !== undefined)
+    .filter((each) => suspects.has(each.id) && !rest.suspects.has(each.id))
+  return neighbours.length > 0 ? { dropped: 'neighbours', neighbours } : null
+}
+
+/** Предупреждение под полем пробега; `day` — сегодня: год у дат — только чужой. */
+export function conflictText({ dropped, neighbours }: Conflict, day: DateStr): string {
+  const one = neighbours.length === 1
+  const list = neighbours.map((each) => `${readingDay(each.date, day)} — ${formatNumber(each.km)} км`).join(', ')
+  const out =
+    dropped === 'own' ? 'не войдёт' : one ? 'не войдёт соседняя запись' : 'не войдут соседние записи'
+  return (
+    `Не сходится с ${one ? 'соседней записью' : 'соседними записями'}: ${list}. ` +
+    `Проверьте; сохранится, как введено, но в расчёт ${out}. ` +
+    'Заменили щиток — сохраняйте: после следующей записи отсчёт пойдёт заново.'
+  )
 }
 
 export type PeriodOdometer = {

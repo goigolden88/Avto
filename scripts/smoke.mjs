@@ -2283,14 +2283,33 @@ async function journalScenario() {
   // Лишний ноль в пробеге (Р-32): пометка под записью и в «Итогах», километры
   // не взяты; верное число — пометок нет. На узком экране пометка — в строке.
   const suspectMark = 'пробег не сходится с соседними записями'
-  const setOdometer = async (km) => {
+  const typeOdometer = async (km) => {
     await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Газпром'))?.click()`)
     await sleep(500)
     await act(`set(field('odometer'), '${km}')`)
     await sleep(200)
-    await tap('Сохранить', 800)
   }
-  await setOdometer('106000')
+  // Форма предупреждает под полем, но сохраняет (Р-33); на узком экране строка целиком.
+  await typeOdometer('106000')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const warned = await run(`(() => {
+    const el = document.querySelector('.entry-form .warning')
+    if (!el) return null
+    const box = el.getBoundingClientRect()
+    const under = Boolean(el.previousElementSibling?.querySelector('[name="odometer"]'))
+    const inside = box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth
+    return { text: el.innerText.replace(/\\s+/g, ' '), under, inside, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check(
+    'лишний ноль в пробеге — под полем предупреждение с соседней записью: дата и 10 000 км',
+    has(warned?.text ?? '', `Не сходится с соседней записью: ${dateShown.slice(0, 5)} — 10 000 км`) && warned.under === true,
+    JSON.stringify(warned),
+  )
+  check('на узком экране предупреждение целиком, прокрутки вбок нет', warned?.inside === true && warned.sideways <= 0, JSON.stringify(warned))
+  await tap('Сохранить', 800)
   journal = await rows()
   totals = await screen()
   check('лишний ноль в пробеге — пометка под записью, без «+N км с прошлой»', has(journal, suspectMark) && !has(journal, 'км с прошлой'), journal)
@@ -2309,9 +2328,11 @@ async function journalScenario() {
   await send('Emulation.clearDeviceMetricsOverride')
   await sleep(300)
   check('на узком экране пометки целиком, прокрутки вбок нет', marks?.count === 2 && marks.inside === true && marks.sideways <= 0, JSON.stringify(marks))
-  await setOdometer('10600')
+  await typeOdometer('10.600')
+  check('верное число с точкой после тысяч — предупреждения нет', (await run(`document.querySelector('.entry-form .warning') === null`)) === true)
+  await tap('Сохранить', 800)
   journal = await rows()
-  check('верное число — пометки нет, километры снова видны', !has(journal, suspectMark) && has(journal, '+600 км с прошлой'), journal)
+  check('«10.600» — это тысячи: пометки нет, километры снова видны', !has(journal, suspectMark) && has(journal, '+600 км с прошлой'), journal)
 
   // Удаление пересчитывает сразу: строки и «Итоги» снова про одну заправку.
   await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Газпром'))?.click()`)
