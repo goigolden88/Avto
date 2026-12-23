@@ -83,7 +83,8 @@ export function percent(part: number, count: number): number {
 export function sharesLine(each: Shares, kind: PlaceKind): string {
   if (each.count === 0) return NO_VISITS
   const labels = KIND_TEXTS[kind].results
-  return RESULTS.map((result) => `${labels[result]} ${percent(each[result], each.count)} %`).join(', ')
+  // Неразрывный пробел: число не отрывается от «%» на узком экране; ниже «мин» — так же.
+  return RESULTS.map((result) => `${labels[result]} ${percent(each[result], each.count)} %`).join(', ')
 }
 
 /** «сразу 60 %, с трудом 30 %, мест нет 10 % — по 10 отметкам»; пусто — «отметок нет». */
@@ -95,7 +96,7 @@ export function sharesText(each: Shares, kind: PlaceKind): string {
 /** «7 мин — медиана 6 отметок»; минут нет ни у одной — «минут поиска нет», «минут проезда нет». */
 export function searchText(search: Search, kind: PlaceKind): string {
   if (search.median === null) return KIND_TEXTS[kind].noMinutes
-  return `${search.median} мин — медиана ${search.count} ${plural(search.count, ['отметки', 'отметок', 'отметок'])}`
+  return `${search.median} мин — медиана ${search.count} ${plural(search.count, ['отметки', 'отметок', 'отметок'])}`
 }
 
 /** Рядом с медианой — что в неё не вошло: «без минут — 4 из 10»; все с минутами — пусто. */

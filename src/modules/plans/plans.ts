@@ -292,9 +292,10 @@ export function lastReading(carId: string, entries: readonly Entry[]): Reading |
  */
 export function odometerText(plan: Plan, reading: Reading | null, day: DateStr): string {
   if (plan.odometer === undefined) return ''
-  const target = `к ${formatNumber(plan.odometer, 0)} км`
+  // Неразрывный пробел: число не отрывается от «км» на узком экране.
+  const target = `к ${formatNumber(plan.odometer, 0)} км`
   if (!reading) return target
-  return `${target} · сейчас ${formatNumber(reading.odometer, 0)} км (${readingDay(reading.date, day)})`
+  return `${target} · сейчас ${formatNumber(reading.odometer, 0)} км (${readingDay(reading.date, day)})`
 }
 
 // ─── «Сделано» ─────────────────────────────────────────────────────────────

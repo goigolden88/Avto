@@ -103,7 +103,8 @@ export const NO_TRIPS = 'поездок нет'
 /** «38 мин — медиана 6 поездок»; пусто — «поездок нет». */
 export function basisText(each: Basis): string {
   if (each.median === null) return NO_TRIPS
-  return `${each.median} мин — медиана ${each.count} ${plural(each.count, ['поездки', 'поездок', 'поездок'])}`
+  // Неразрывный пробел: число не отрывается от «мин» на узком экране.
+  return `${each.median} мин — медиана ${each.count} ${plural(each.count, ['поездки', 'поездок', 'поездок'])}`
 }
 
 /** «вручную — 2 из 6»; ручных нет — «все замером». */
@@ -111,7 +112,7 @@ export function manualText(stats: RouteStats): string {
   return stats.manual === 0 ? 'все замером' : `вручную — ${stats.manual} из ${stats.count}`
 }
 
-/** «7 ч». */
+/** «7 ч» — с неразрывным пробелом: в узкой таблице место подписи — первым под сжатие. */
 export function hourText(hour: number): string {
-  return `${hour} ч`
+  return `${hour} ч`
 }

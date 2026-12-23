@@ -214,8 +214,11 @@ const HELPERS = `
 // иначе склеился бы с последней строкой помощников в одно выражение.
 const act = (body) => run(`(() => {${HELPERS};\n${body}\n})()`)
 
+/** Неразрывные пробелы — обычными: «38 мин» и «40 %» на экране держатся ими, а образцы пишутся просто. */
+const plainSpaces = (text) => (text ?? '').replace(/ /g, ' ')
+
 /** Текст всего экрана. По нему и делаются проверки. */
-const screen = () => run('document.querySelector("#root")?.innerText ?? ""')
+const screen = async () => plainSpaces(await run('document.querySelector("#root")?.innerText ?? ""'))
 
 /**
  * Есть ли на экране такой текст — без учёта регистра и неразрывных
@@ -1061,7 +1064,7 @@ async function routesScenario() {
   /** Блок маршрута в сравнении пары — выражение на странице. */
   const block = (name) =>
     `[...document.querySelectorAll('.routes > section.block')].find((el) => el.querySelector('.fold__btn')?.textContent.trim() === ${JSON.stringify(name)})`
-  const blockText = (name) => run(`${block(name)}?.innerText ?? ''`)
+  const blockText = async (name) => plainSpaces(await run(`${block(name)}?.innerText ?? ''`))
   const tapIn = async (name, label, wait = 500) => {
     await act(`[...(${block(name)}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
     await sleep(wait)
@@ -1192,7 +1195,7 @@ async function routesScenario() {
   // На «Главной» — строка о замере со ссылкой на «Маршруты».
   await go('/')
   await waitFor(`document.querySelector('.timer-line') !== null`, 'строка о замере на «Главной»')
-  const homeLine = await run(`document.querySelector('.timer-line')?.innerText ?? ''`)
+  const homeLine = plainSpaces(await run(`document.querySelector('.timer-line')?.innerText ?? ''`))
   check(
     'на «Главной» — строка о замере со ссылкой',
     /Идёт замер: Дом → Работа · по МКАД, 3[78] мин в пути/.test(homeLine) && has(homeLine, 'На «Маршруты»'),
@@ -3088,7 +3091,9 @@ async function demoScenario() {
   // ─ Перекрёсток демо (#42): участок дороги в Москве, утром — плотно или стоим, днём — свободно.
   await go('/routes/parkings')
   await waitFor(`document.querySelector('.parkings .parking') !== null`, 'места демо')
-  const demoCross = await run(`[...document.querySelectorAll('.parking')].find((el) => el.textContent.includes('перекрёсток'))?.innerText ?? ''`)
+  const demoCross = plainSpaces(
+    await run(`[...document.querySelectorAll('.parking')].find((el) => el.textContent.includes('перекрёсток'))?.innerText ?? ''`),
+  )
   check('в демо среди мест Москвы — перекрёсток, вид «участок дороги»', has(demoCross, 'участок дороги') && /свободно \d+ %, плотно \d+ %, стоим \d+ %/.test(demoCross), flat(demoCross))
   await act(`[...document.querySelectorAll('.parking')].find((el) => el.textContent.includes('перекрёсток'))?.querySelector('.parking__open')?.click()`)
   await sleep(600)

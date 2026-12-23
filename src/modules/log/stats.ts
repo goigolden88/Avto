@@ -112,7 +112,8 @@ export function fuelNotes(
 export function priceChangeText(change: number): string {
   if (change === 0) return 'цена без изменений'
   const digits = Math.abs(change) < 0.1 ? 2 : 1
-  return `цена ${change > 0 ? '+' : '−'}${formatNumber(Math.abs(change), digits)} %`
+  // Неразрывный пробел: число не отрывается от «%» на узком экране.
+  return `цена ${change > 0 ? '+' : '−'}${formatNumber(Math.abs(change), digits)} %`
 }
 
 /** Строка под заправкой: `+600 км с прошлой · цена +2,1 %`. Нечего сказать — пусто. */
@@ -120,7 +121,7 @@ export function fuelNoteText(note: FuelNote | undefined): string {
   if (!note) return ''
   const parts: string[] = []
   if (note.km !== null) {
-    parts.push(note.km < 0 ? 'одометр меньше прошлого' : `+${formatNumber(note.km, 0)} км с прошлой`)
+    parts.push(note.km < 0 ? 'одометр меньше прошлого' : `+${formatNumber(note.km, 0)} км с прошлой`)
   }
   if (note.priceChange !== null) parts.push(priceChangeText(note.priceChange))
   return parts.join(' · ')
@@ -220,7 +221,7 @@ export function perKmText(money: number, distance: number | null, currency: stri
 /** Основание цены километра: `пробег 1 240 км, по 4 записям из 7`. */
 export function basisText(stats: CarStats): string {
   const parts: string[] = []
-  if (stats.distance !== null) parts.push(`пробег ${formatNumber(stats.distance, 0)} км`)
+  if (stats.distance !== null) parts.push(`пробег ${formatNumber(stats.distance, 0)} км`)
   const n = stats.withOdometer
   parts.push(`по ${n} ${plural(n, ['записи', 'записям', 'записям'])} из ${stats.records}`)
   return parts.join(', ')

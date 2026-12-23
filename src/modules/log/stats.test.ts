@@ -93,13 +93,13 @@ describe('строка заправки: рост цены', () => {
       entry('E3', { date: '2026-10-08', fuel: '95', price: 51.05, carId: 'C2' }),
     ])
     expect(notes.get('E1')?.priceChange).toBeNull()
-    expect(fuelNoteText(notes.get('E3'))).toBe('цена +2,1 %')
+    expect(flat(fuelNoteText(notes.get('E3')))).toBe('цена +2,1 %')
   })
 
   it('дешевле — минус, равные — «без изменений»', () => {
-    expect(priceChangeText(-0.5)).toBe('цена −0,5 %')
+    expect(priceChangeText(-0.5)).toBe('цена −0,5 %')
     expect(priceChangeText(0)).toBe('цена без изменений')
-    expect(priceChangeText(0.04)).toBe('цена +0,04 %')
+    expect(priceChangeText(0.04)).toBe('цена +0,04 %')
     const notes = fuelNotes([
       entry('E1', { date: '2026-10-01', fuel: '95', price: 55.5 }),
       entry('E2', { date: '2026-10-08', fuel: '95', price: 55.5 }),
@@ -114,7 +114,7 @@ describe('строка заправки: рост цены', () => {
       entry('E2', { date: '2026-10-03', fuel: 'аи-95 ', price: 55 }),
       entry('E3', { date: '2026-10-05', fuel: '95', price: 60 }),
     ])
-    expect(fuelNoteText(notes.get('E2'))).toBe('цена +10 %')
+    expect(flat(fuelNoteText(notes.get('E2')))).toBe('цена +10 %')
     expect(notes.get('E3')?.priceChange).toBeNull()
   })
 
@@ -127,7 +127,7 @@ describe('строка заправки: рост цены', () => {
     ])
     expect(notes.get('E2')?.priceChange).toBeNull()
     expect(notes.get('E3')?.priceChange).toBeNull()
-    expect(fuelNoteText(notes.get('E4'))).toBe('цена +10 %')
+    expect(flat(fuelNoteText(notes.get('E4')))).toBe('цена +10 %')
   })
 
   it('км и цена — одной строкой', () => {
