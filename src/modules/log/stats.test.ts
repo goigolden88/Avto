@@ -26,6 +26,9 @@ function entry(id: string, fields: Partial<Entry> = {}): Entry {
   return { id, updatedAt: at, carId: 'C1', kind: 'fuel', date: '2026-10-05', amount: 1000, ...fields }
 }
 
+/** «Сегодня» оснований: год у дат отрезка — только чужой. */
+const today = '2026-12-23'
+
 const month = (m: string): LogFilter => ({ ...ALL, period: { kind: 'month', month: m } })
 
 describe('строка заправки: км с прошлой', () => {
@@ -166,20 +169,23 @@ describe('итоги: цена километра', () => {
     expect(car?.allMoney).toBe(7100)
     expect(perKm(car?.fuelMoney ?? 0, car?.distance ?? null)).toBeCloseTo(2000 / 1240)
     expect(flat(perKmText(7100, 1240, '₽'))).toBe('5,73 ₽/км')
-    expect(flat(basisText(car!))).toBe('пробег 1 240 км, по 2 записям из 4')
+    // E0…E4: начальная в счёт записей входит, в деньги — нет.
+    expect(flat(basisText(car!, today))).toBe('пробег 1 240 км с 28.09 по 20.10, по 3 записям из 5')
+    expect(car?.span?.early).toBe(true)
   })
 
   it('показаний до периода нет — от первого в периоде', () => {
     const stats = periodStats(entries, month('2026-09'))
     expect(stats.cars[0]?.distance).toBeNull()
     expect(perKmText(3000, null, '₽')).toBe('мало данных')
-    expect(basisText(stats.cars[0]!)).toBe('по 1 записи из 1')
+    expect(basisText(stats.cars[0]!, today)).toBe('по 1 записи из 1')
 
     const two = periodStats(
       [entry('A', { date: '2026-10-01', odometer: 100 }), entry('B', { date: '2026-10-09', odometer: 400 })],
       month('2026-10'),
     )
     expect(two.cars[0]?.distance).toBe(300)
+    expect(two.cars[0]?.span).toEqual({ from: '2026-10-01', to: '2026-10-09', early: false })
   })
 
   it('год и «всё»', () => {
@@ -235,6 +241,127 @@ describe('итоги: цена километра', () => {
     const stats = periodStats([...entries, entry('X', { date: '2026-10-25', odometer: 20000, deleted: true })], month('2026-10'))
     expect(stats.cars[0]?.distance).toBe(1240)
     expect(stats.records).toBe(4)
+  })
+})
+
+describe('цена километра: деньги и километры — с одного отрезка (Р-35)', () => {
+  const carIn = (entries: readonly Entry[], period: LogFilter) => periodStats(entries, period).cars[0]!
+  const fuelPerKm = (entries: readonly Entry[], period: LogFilter) => {
+    const car = carIn(entries, period)
+    return perKm(car.fuelMoney, car.distance)
+  }
+
+  it('пять заправок без пробега между двумя с пробегом: 5 ₽/км, а не 0,83', () => {
+    const entries = [
+      entry('E1', { date: '2026-07-01', odometer: 10_000, amount: 2500 }),
+      entry('E2', { date: '2026-07-15', amount: 2500 }),
+      entry('E3', { date: '2026-08-01', amount: 2500 }),
+      entry('E4', { date: '2026-08-15', amount: 2500 }),
+      entry('E5', { date: '2026-09-01', amount: 2500 }),
+      entry('E6', { date: '2026-09-15', amount: 2500 }),
+      entry('E7', { date: '2026-10-02', odometer: 13_000, amount: 2500 }),
+    ]
+    const stats = periodStats(entries, month('2026-10'))
+    expect(fuelPerKm(entries, month('2026-10'))).toBe(5)
+    expect(flat(basisText(stats.cars[0]!, today))).toBe('пробег 3 000 км с 01.07 по 02.10, по 2 записям из 7')
+    // Год — когда он не этот.
+    expect(flat(basisText(stats.cars[0]!, '2027-01-05'))).toBe('пробег 3 000 км с 01.07.2026 по 02.10.2026, по 2 записям из 7')
+    // Итоги — по-прежнему за месяц.
+    expect(stats).toMatchObject({ records: 1, total: 2500, kinds: [{ kind: 'fuel', amount: 2500, count: 1 }] })
+    // Месяц без показаний — «мало данных», хотя показание до него есть.
+    const august = carIn(entries, month('2026-08'))
+    expect(august).toMatchObject({ distance: null, span: null })
+    expect(basisText(august, today)).toBe('по 0 записям из 2')
+  })
+
+  it('ровный расход: 5 ₽/км и в самый первый месяц, и в следующие, и за «Всё»', () => {
+    const entries = [
+      entry('E1', { date: '2026-10-05', odometer: 10_000, amount: 2500 }),
+      entry('E2', { date: '2026-10-15', odometer: 10_500, amount: 2500 }),
+      entry('E3', { date: '2026-10-25', odometer: 11_000, amount: 2500 }),
+      entry('E4', { date: '2026-11-04', odometer: 11_500, amount: 2500 }),
+    ]
+    expect(fuelPerKm(entries, month('2026-10'))).toBe(5)
+    expect(fuelPerKm(entries.slice(0, 2), month('2026-10'))).toBe(5)
+    expect(fuelPerKm(entries, month('2026-11'))).toBe(5)
+    expect(fuelPerKm(entries, ALL)).toBe(5)
+    expect(carIn(entries, ALL).span).toEqual({ from: '2026-10-05', to: '2026-11-04', early: false })
+  })
+
+  /** Два месяца: траты до первого показания, между показаниями и после последнего. */
+  const TWO_MONTHS = [
+    entry('E01', { date: '2026-09-03', kind: 'wash', amount: 1 }),
+    entry('E02', { date: '2026-09-05', odometer: 10_000, amount: 10 }),
+    entry('E03', { date: '2026-09-10', amount: 100 }),
+    entry('E04', { date: '2026-09-20', odometer: 10_400, amount: 1000 }),
+    entry('E05', { date: '2026-09-20', kind: 'wash', amount: 10_000 }),
+    entry('E06', { date: '2026-09-28', amount: 100_000 }),
+    entry('E07', { date: '2026-10-12', kind: 'repair', amount: 1_000_000 }),
+    entry('E08', { date: '2026-10-20', odometer: 11_000, amount: 10_000_000 }),
+    entry('E09', { date: '2026-10-25', amount: 100_000_000 }),
+  ]
+
+  it('соседние месяцы не теряют трату и не считают её дважды', () => {
+    const september = carIn(TWO_MONTHS, month('2026-09'))
+    const october = carIn(TWO_MONTHS, month('2026-10'))
+    const both = carIn(TWO_MONTHS, ALL)
+    expect(september.allMoney).toBe(11_100)
+    // Трата 28.09 — после последнего показания сентября: в октябре.
+    expect(october.allMoney).toBe(11_100_000)
+    expect(september.allMoney + october.allMoney).toBe(both.allMoney)
+    expect(september.distance! + october.distance!).toBe(both.distance)
+  })
+
+  it('ремонт между показаниями — в «всё», но не в «топливо»', () => {
+    expect(carIn(TWO_MONTHS, month('2026-10'))).toMatchObject({ fuelMoney: 10_100_000, allMoney: 11_100_000 })
+  })
+
+  it('мойка без пробега: в день начала не входит, в день конца — входит, кем бы ни была внесена раньше', () => {
+    const wash = (id: string, date: string) => entry(id, { date, kind: 'wash', amount: 300 })
+    const fills = [
+      entry('E5', { date: '2026-10-05', odometer: 10_000 }),
+      entry('E6', { date: '2026-10-15', odometer: 10_500 }),
+    ]
+    for (const id of ['E1', 'E9']) {
+      expect(carIn([...fills, wash(id, '2026-10-05')], month('2026-10')).allMoney).toBe(1000)
+      expect(carIn([...fills, wash(id, '2026-10-15')], month('2026-10')).allMoney).toBe(1300)
+    }
+  })
+
+  it('в день начала и конца записи с пробегом — по километрам', () => {
+    const entries = [
+      entry('E1', { date: '2026-09-30', odometer: 10_000, amount: 1 }),
+      entry('E2', { date: '2026-09-30', odometer: 10_100, amount: 10 }),
+      entry('E3', { date: '2026-10-09', odometer: 10_300, amount: 100 }),
+      entry('E4', { date: '2026-10-09', odometer: 10_200, amount: 1000 }),
+    ]
+    expect(carIn(entries, month('2026-09'))).toMatchObject({ distance: 100, allMoney: 10 })
+    expect(carIn(entries, month('2026-10'))).toMatchObject({ distance: 200, allMoney: 1100, records: 3, withOdometer: 3 })
+    // Весь отрезок — один день.
+    expect(carIn(entries.slice(2), month('2026-10'))).toMatchObject({ distance: 100, allMoney: 100 })
+  })
+
+  it('непринятое показание границей не становится: его деньги — как у записи без пробега', () => {
+    const entries = [
+      entry('E1', { date: '2026-09-05', odometer: 10_000 }),
+      entry('E2', { date: '2026-09-20', odometer: 105_000 }),
+      entry('E3', { date: '2026-10-05', odometer: 11_000 }),
+    ]
+    const october = carIn(entries, month('2026-10'))
+    expect(october).toMatchObject({ distance: 1000, allMoney: 2000, records: 3, withOdometer: 2 })
+    expect(october.span).toEqual({ from: '2026-09-05', to: '2026-10-05', early: true })
+    expect(carIn(entries, month('2026-09'))).toMatchObject({ span: null, distance: null, suspects: 1 })
+  })
+
+  it('чужая машина, удалённое и испорченная дата — не в отрезке', () => {
+    const entries = [
+      entry('E1', { date: '2026-10-01', odometer: 10_000 }),
+      entry('E2', { date: '2026-10-05', carId: 'C2' }),
+      entry('E3', { date: '2026-10-06', deleted: true }),
+      entry('E4', { date: '2026-10-0' }),
+      entry('E5', { date: '2026-10-09', odometer: 10_500 }),
+    ]
+    expect(carIn(entries, { ...ALL, carId: 'C1' })).toMatchObject({ allMoney: 1000, records: 2, withOdometer: 2 })
   })
 })
 

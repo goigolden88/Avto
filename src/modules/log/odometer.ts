@@ -1,6 +1,6 @@
 /**
- * Показания одометра (Р-32): порядок, какие не сходятся с соседними и пробег
- * за период. Правило одно на всех: его берут строка заправки и «Итоги»
+ * Показания одометра (Р-32): порядок, какие не сходятся с соседними, отрезок
+ * периода и пробег по нему (Р-35). Правило одно на всех: его берут строка заправки и «Итоги»
  * (`stats.ts`), планы (`plans.ts`) и срез итогов (`summary/slice.ts`).
  *
  * Показание — запись любого вида с пробегом и нормальной датой. Порядок —
@@ -174,10 +174,12 @@ export function conflictText({ dropped, neighbours }: Conflict, day: DateStr): s
 
 export type PeriodOdometer = {
   /**
-   * Пробег за период: от последнего взятого показания до него, а без
-   * такого — от первого в периоде, до последнего в периоде. Прирост через
-   * новый отсчёт не входит. Null — взятых меньше двух.
+   * Отрезок периода (Р-35) — взятые показания по порядку: от последнего до
+   * периода, а без такого — от первого в периоде, до последнего в периоде.
+   * Null — взятых меньше двух.
    */
+  segment: Reading[] | null
+  /** Пробег по отрезку. Прирост через новый отсчёт не входит. Null — отрезка нет. */
   distance: number | null
   /** Сколько показаний периода взято. */
   taken: number
@@ -185,14 +187,17 @@ export type PeriodOdometer = {
   suspects: number
 }
 
-/** Пробег машины за период и на скольких показаниях он стоит. Null вместо периода — всё время. */
+/** Отрезок машины за период, пробег по нему и сколько показаний взято. Null вместо периода — всё время. */
 export function odometerIn(odometer: Odometer | undefined, range: Period | null): PeriodOdometer {
-  if (!odometer) return { distance: null, taken: 0, suspects: 0 }
+  if (!odometer) return { segment: null, distance: null, taken: 0, suspects: 0 }
   const isInside = (reading: Reading) => range === null || inPeriod(reading.date, range)
   const inside = odometer.taken.filter(isInside)
   const before = range === null ? undefined : odometer.taken.filter((reading) => reading.date < range.from).at(-1)
+  const readings = before && inside.length > 0 ? [before, ...inside] : inside
+  const segment = readings.length < 2 ? null : readings
   return {
-    distance: inside.length === 0 ? null : distanceOver(before ? [before, ...inside] : inside),
+    segment,
+    distance: segment && distanceOver(segment),
     taken: inside.length,
     suspects: odometer.all.filter((reading) => odometer.suspects.has(reading.id) && isInside(reading)).length,
   }

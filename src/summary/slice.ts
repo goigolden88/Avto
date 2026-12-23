@@ -3,9 +3,10 @@
  *
  * Четыре отрезка ядра — прошлая и идущая неделя, прошлый и идущий месяц. В
  * отрезке — строки по каждой машине, итога по машинам нет: траты всего и по
- * видам, число штрафов и ремонтов, пробег и цена километра. Пробег — тем же
- * правилом, что «Итоги» (Р-23, Р-32, `odometerIn`). «Требует внимания» — неоплаченные
- * штрафы по всем машинам одним пунктом.
+ * видам, число штрафов и ремонтов, пробег и цена километра. Пробег и цена
+ * километра — той же функцией, что «Итоги» (Р-23, Р-35, `kmCostOf`): по
+ * отрезку между показаниями одометра, а не по дням отрезка ядра. «Требует
+ * внимания» — неоплаченные штрафы по всем машинам одним пунктом.
  *
  * Читает только синхронизируемое: машины, журнал и общие настройки (валюта).
  * `settings` устройства — главная машина — сюда не попадает (Я-16 «FamilyCore»).
@@ -20,8 +21,8 @@
 import type { Car, Entry, EntryKind, StoreRecord } from '../app/model.ts'
 import { KINDS, KIND_LABELS } from '../modules/log/entries.ts'
 import { round2 } from '../modules/log/numbers.ts'
-import { odometerIn, odometersOf, type Odometer } from '../modules/log/odometer.ts'
-import { sum } from '../modules/log/stats.ts'
+import { odometersOf, type Odometer } from '../modules/log/odometer.ts'
+import { kmCostOf, spanText, sum, type KmCost } from '../modules/log/stats.ts'
 import { readCurrency } from '../modules/prefs/prefs.ts'
 import { inPeriod, plural, type DateStr } from '../shared/core/dates.ts'
 import {
@@ -88,9 +89,13 @@ export function countBasis(records: number): string {
   return records === 0 ? 'записей машины нет' : `из ${records} ${plural(records, ['записи', 'записей', 'записей'])} машины`
 }
 
-/** Основание пробега и цены километра: `по 2 записям с пробегом из 4`. */
-export function odometerBasis(withOdometer: number, records: number): string {
-  return `по ${withOdometer} ${plural(withOdometer, ['записи', 'записям', 'записям'])} с пробегом из ${records}`
+/**
+ * Основание пробега и цены километра: `с 06.10 по 14.10, по 2 записям с
+ * пробегом из 4` — дни и записи отрезка; отрезка нет — только записи периода.
+ */
+export function odometerBasis({ span, withOdometer, records }: KmCost, day: DateStr): string {
+  const count = `по ${withOdometer} ${plural(withOdometer, ['записи', 'записям', 'записям'])} с пробегом из ${records}`
+  return span ? `${spanText(span, day)}, ${count}` : count
 }
 
 // ─── Отрезок ───────────────────────────────────────────────────────────────
@@ -98,16 +103,15 @@ export function odometerBasis(withOdometer: number, records: number): string {
 /** Подпись машины без имени: имя обязательно, но испорченная запись бывает. */
 const NO_NAME = 'Машина без имени'
 
-/** Строки одной машины за отрезок. `own` — её записи в отрезке, `odometer` — её показания за всё время. */
-function carMetrics(car: Car, own: readonly Entry[], odometer: Odometer | undefined, period: SummaryPeriod, money: Money): Metric[] {
+/** Строки одной машины за отрезок. `own` — её записи в отрезке, `cost` — из чего её цена километра. */
+function carMetrics(car: Car, own: readonly Entry[], cost: KmCost, day: DateStr, money: Money): Metric[] {
   const name = car.name.trim() || NO_NAME
   const label = (what: string) => `${name}: ${what}`
   const key = (suffix: string) => `car.${car.id}.${suffix}`
   const records = own.length
-  const total = sum(own)
   const ofKind = (kind: EntryKind) => own.filter((entry) => entry.kind === kind)
 
-  const metrics: Metric[] = [{ key: key('spend'), label: label('траты всего'), value: moneyValue(total, money), basis: recordsBasis(records) }]
+  const metrics: Metric[] = [{ key: key('spend'), label: label('траты всего'), value: moneyValue(sum(own), money), basis: recordsBasis(records) }]
 
   // Только виды с записями в отрезке, как в «Итогах» (Р-23).
   for (const kind of KINDS) {
@@ -127,8 +131,8 @@ function carMetrics(car: Car, own: readonly Entry[], odometer: Odometer | undefi
     { key: key('repair.count'), label: label('число ремонтов'), value: { n: ofKind('repair').length, unit: 'count' }, basis: countBasis(records) },
   )
 
-  const { distance, taken } = odometerIn(odometer, period)
-  const basis = odometerBasis(taken, records)
+  const { distance, allMoney } = cost
+  const basis = odometerBasis(cost, day)
   if (distance === null || distance <= 0) {
     const text = distance === null ? 'показаний пробега меньше двух' : 'пробег по одометру не больше нуля'
     const notEnough: Value = { unknown: UNKNOWN.notEnough, text }
@@ -139,7 +143,7 @@ function carMetrics(car: Car, own: readonly Entry[], odometer: Odometer | undefi
   } else {
     metrics.push(
       { key: key('km'), label: label('пробег'), value: { n: distance, unit: 'km' }, basis },
-      { key: key('kmCost'), label: label('цена километра'), value: moneyValue(total / distance, money), basis },
+      { key: key('kmCost'), label: label('цена километра'), value: moneyValue(allMoney / distance, money), basis },
     )
   }
   return metrics
@@ -163,7 +167,9 @@ function periodSummary(
     const own = inside.filter((entry) => entry.carId === car.id)
     // Машина в архиве без записей в отрезке — без строк.
     if (car.archived === true && own.length === 0) return []
-    return carMetrics(car, own, odometers.get(car.id), period, money)
+    // Записи машины — все: отрезок цены километра начинается раньше периода (Р-35).
+    const all = entries.filter((entry) => entry.carId === car.id)
+    return carMetrics(car, own, kmCostOf(all, odometers.get(car.id), period), day, money)
   })
   return { ...period, through, metrics }
 }

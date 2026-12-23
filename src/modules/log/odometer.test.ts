@@ -314,13 +314,15 @@ describe('итоги и строка заправки с лишним нулём
 
   it('у сентября и октября — пробег и цена, а не «0,01» и «мало данных»', () => {
     const september = periodStats(entries, month('2026-09')).cars[0]!
-    expect(september).toMatchObject({ distance: 500, withOdometer: 1, suspects: 1, records: 2 })
-    expect(flat(perKmText(september.allMoney, september.distance, '₽'))).toBe('10 ₽/км')
-    expect(flat(basisText(september))).toBe('пробег 500 км, по 1 записи из 2')
+    // Отрезок — 20.08…05.09: заправка 20.09 с лишним нулём — уже после него.
+    expect(september).toMatchObject({ distance: 500, withOdometer: 2, suspects: 1, records: 2 })
+    expect(flat(perKmText(september.allMoney, september.distance, '₽'))).toBe('5 ₽/км')
+    expect(flat(basisText(september, '2026-12-23'))).toBe('пробег 500 км с 20.08 по 05.09, по 2 записям из 2')
 
+    // 05.09…20.10: три заправки по 2 500 на 1 500 км.
     const october = periodStats(entries, month('2026-10')).cars[0]!
-    expect(october).toMatchObject({ distance: 1_500, withOdometer: 2, suspects: 0 })
-    expect(flat(perKmText(october.allMoney, october.distance, '₽'))).toBe('3,33 ₽/км')
+    expect(october).toMatchObject({ distance: 1_500, withOdometer: 3, suspects: 0, records: 4 })
+    expect(flat(perKmText(october.allMoney, october.distance, '₽'))).toBe('5 ₽/км')
   })
 
   it('у непринятой «+N км» нет, у следующей — от последней взятой', () => {

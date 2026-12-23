@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { config } from '../app/config.ts'
 import type { Car, Entry, Prefs } from '../app/model.ts'
 import { ALL } from '../modules/log/filter.ts'
-import { periodStats } from '../modules/log/stats.ts'
+import { periodStats, perKm } from '../modules/log/stats.ts'
 import { demoData } from '../screens/demo.ts'
 import type { DateStr } from '../shared/core/dates.ts'
 import { buildSummary, checkSummary, UNKNOWN, type Metric, type SummaryBody } from '../shared/core/summary.ts'
@@ -115,9 +115,11 @@ describe('строки машины', () => {
     expect(row(week, 'car.C1.spend.repair')?.value).toEqual({ money: 400025, currency: 'RUB' })
     expect(row(week, 'car.C1.fine.count')).toMatchObject({ value: { n: 1, unit: 'count' }, basis: 'из 2 записей машины' })
     expect(row(week, 'car.C1.repair.count')?.value).toEqual({ n: 1, unit: 'count' })
-    // 10 650 − 10 400 (последнее до отрезка); 5 500,25 ÷ 250 = 22,001 → 22,00.
-    expect(row(week, 'car.C1.km')).toMatchObject({ value: { n: 250, unit: 'km' }, basis: 'по 1 записи с пробегом из 2' })
-    expect(row(week, 'car.C1.kmCost')).toMatchObject({ value: { money: 2200, currency: 'RUB' }, basis: 'по 1 записи с пробегом из 2' })
+    // 10 650 − 10 400 (последнее до недели, 06.10). Деньги — после 06.10 и по 14.10, с мойкой 08.10:
+    // 700 + 1 500 + 4 000,25 = 6 200,25; ÷ 250 = 24,801 → 24,80.
+    const basis = 'с 06.10 по 14.10, по 2 записям с пробегом из 4'
+    expect(row(week, 'car.C1.km')).toMatchObject({ value: { n: 250, unit: 'km' }, basis })
+    expect(row(week, 'car.C1.kmCost')).toMatchObject({ value: { money: 2480, currency: 'RUB' }, basis })
   })
 
   it('одно показание без прошлого — пробег и цена километра not-enough с тем же основанием', () => {
@@ -153,13 +155,14 @@ describe('строки машины', () => {
     expect(row(past, 'car.C1.spend')?.value).toEqual({ money: 320050, currency: 'RUB' })
     expect(row(past, 'car.C1.spend.wash')?.value).toEqual({ money: 70000, currency: 'RUB' })
     expect(row(past, 'car.C1.km')?.value).toEqual({ n: 400, unit: 'km' })
-    expect(row(past, 'car.C1.kmCost')?.value).toEqual({ money: 800, currency: 'RUB' })
+    // Штраф 25.09 и заправка 06.10: 3 000,50 ÷ 400 = 7,501… → 7,50.
+    expect(row(past, 'car.C1.kmCost')?.value).toEqual({ money: 750, currency: 'RUB' })
 
     const october = metricsOf(body, 3)
     expect(row(october, 'car.C1.spend')?.value).toEqual({ money: 870075, currency: 'RUB' })
-    expect(row(october, 'car.C1.km')).toMatchObject({ value: { n: 650 }, basis: 'по 2 записям с пробегом из 4' })
-    // 8 700,75 ÷ 650 = 13,385… → 13,39.
-    expect(row(october, 'car.C1.kmCost')?.value).toEqual({ money: 1339, currency: 'RUB' })
+    expect(row(october, 'car.C1.km')).toMatchObject({ value: { n: 650 }, basis: 'с 20.09 по 14.10, по 3 записям с пробегом из 6' })
+    // Траты октября и штраф 25.09: 9 200,75 ÷ 650 = 14,155 → 14,16.
+    expect(row(october, 'car.C1.kmCost')?.value).toEqual({ money: 1416, currency: 'RUB' })
   })
 
   it('пробег не больше нуля — not-enough', () => {
@@ -175,7 +178,7 @@ describe('строки машины', () => {
     )
     expect(row(metricsOf(flat, 1), 'car.C1.km')).toMatchObject({
       value: { unknown: UNKNOWN.notEnough, text: 'пробег по одометру не больше нуля' },
-      basis: 'по 2 записям с пробегом из 2',
+      basis: 'с 13.10 по 14.10, по 2 записям с пробегом из 2',
     })
   })
 
@@ -191,11 +194,14 @@ describe('строки машины', () => {
       const metrics = metricsOf(typo, index)
       const totals = periodStats(entries, { ...ALL, period: { kind: 'month', month } }).cars[0]!
       expect(row(metrics, 'car.C1.km')?.value).toEqual({ n: totals.distance, unit: 'km' })
+      const cost = perKm(totals.allMoney, totals.distance)!
+      expect(row(metrics, 'car.C1.kmCost')?.value).toEqual({ money: Math.round(cost * 100), currency: 'RUB' })
     }
     const september = metricsOf(typo, 2)
-    expect(row(september, 'car.C1.km')).toMatchObject({ value: { n: 500 }, basis: 'по 1 записи с пробегом из 2' })
-    // 5 000 ÷ 500 = 10,00.
-    expect(row(september, 'car.C1.kmCost')?.value).toEqual({ money: 1000, currency: 'RUB' })
+    expect(row(september, 'car.C1.km')).toMatchObject({ value: { n: 500 }, basis: 'с 20.08 по 05.09, по 2 записям с пробегом из 2' })
+    // Одна заправка 05.09: 2 500 ÷ 500 = 5,00; траты месяца — обе заправки.
+    expect(row(september, 'car.C1.kmCost')?.value).toEqual({ money: 500, currency: 'RUB' })
+    expect(row(september, 'car.C1.spend')?.value).toEqual({ money: 500000, currency: 'RUB' })
     expect(row(metricsOf(typo, 3), 'car.C1.km')?.value).toEqual({ n: 1000, unit: 'km' })
   })
 
