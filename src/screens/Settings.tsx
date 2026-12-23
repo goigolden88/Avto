@@ -23,6 +23,7 @@ import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { ChangeList } from '../shared/screens/WhatsNew.tsx'
+import { BackupSettings } from './Backup.tsx'
 import { CarsSettings } from './Cars.tsx'
 import { useLog, useMainCar } from './useLog.ts'
 
@@ -50,9 +51,9 @@ function describe(error: unknown): string {
  * Настройки разделами, свёрнутыми: в них заходят за чем-то одним, и экран
  * читается как оглавление. Устройство — «Трапезы» и «Злотых».
  *
- * Разделов шесть: «Синхронизация» — первой, «Машины» (Р-04), «Валюта»
- * (Р-17), «Импорт записей» (Р-10), «Демо-данные» (Я-44, Я-45 «FamilyCore»)
- * и «О приложении». Копия файлом придёт своей задачей Авто-3.
+ * Разделов семь: «Синхронизация» — первой, за ней «Копия данных», «Машины»
+ * (Р-04), «Валюта» (Р-17), «Импорт записей» (Р-10), «Демо-данные» (Я-44,
+ * Я-45 «FamilyCore») и «О приложении».
  *
  * `?block=cars` — пришли с «Главной» завести машину: «Машины» раскрываются.
  */
@@ -84,6 +85,8 @@ export function Settings() {
       </header>
 
       <SyncSettings onChanged={load} />
+
+      <BackupSettings onChanged={load} />
 
       <CarsSettings reveal={params.get('block') === 'cars'} />
 

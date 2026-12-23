@@ -23,7 +23,7 @@
  * скелет Авто-3 (главный экран, «Настройки», валюта, синхронизация, работа
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
- * (#24), планы (#34), двойной тап (#55). Проверки
+ * (#24), планы (#34), двойной тап (#55), копия данных (#56). Проверки
  * прибавляются вместе с экранами.
  */
 
@@ -258,6 +258,45 @@ const foldSummary = (title) =>
   run(`[...document.querySelectorAll('.fold__btn')]
     .find((el) => el.textContent.trim() === ${JSON.stringify(title)})
     ?.closest('.fold__head')?.querySelector('.fold__summary')?.textContent.trim() ?? ''`)
+
+/** Красный ли итог у «Копии данных» — класс `error`, а не цвет. */
+const backupAlarm = () =>
+  run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Копия данных')
+    ?.closest('.fold__head')?.querySelector('.fold__summary .error') instanceof Element`)
+
+/**
+ * Перехватывает файлы, которые страница отдаёт скачиванием: имя и текст —
+ * в `window.__files`, на диск прогон ничего не пишет.
+ */
+const catchFiles = () =>
+  run(`(() => {
+    window.__files = []
+    const blobs = new Map()
+    const make = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (blob) => {
+      const url = make(blob)
+      blobs.set(url, blob)
+      return url
+    }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      const blob = this.download ? blobs.get(this.href) : undefined
+      if (!blob) return click.call(this)
+      const name = this.download
+      void blob.text().then((text) => window.__files.push({ name, text }))
+    }
+  })()`)
+
+/** «Выбирает» файл с этим текстом в «Восстановить из копии» — так же, как выбор человека: событием поля. */
+async function restoreFrom(name, text) {
+  await act(`
+    const files = new DataTransfer()
+    files.items.add(new File([${JSON.stringify(text)}], ${JSON.stringify(name)}))
+    field('backup-file').files = files.files
+    field('backup-file').dispatchEvent(new Event('change', { bubbles: true }))
+  `)
+  await sleep(1500)
+}
 
 /** Сколько ждать появления проверяемого, мс. Дольше — это уже поломка, а не медленный сервер. */
 const WAIT_MS = 20000
@@ -688,29 +727,24 @@ async function scenario() {
   await act(`document.querySelector('[aria-label="Настройки"]')?.click()`)
   await sleep(700)
   const settings = await screen()
+  const settingsFolds = await run(
+    `[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim() + ':' + el.getAttribute('aria-expanded')).join(', ')`,
+  )
+  const settingsTitles = ['Синхронизация', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Демо-данные', 'О приложении']
   check(
-    'настройки открываются шестерёнкой: синхронизация, машины, валюта, демо-данные, о приложении — свёрнуты',
-    has(settings, 'Синхронизация') &&
-      has(settings, 'Машины') &&
-      has(settings, 'Валюта') &&
-      has(settings, 'Демо-данные') &&
-      !has(settings, 'Открыть демо') &&
-      has(settings, 'О приложении') &&
-      !has(settings, 'Версия схемы') &&
-      !has(settings, 'Добавить машину'),
-    settings.replace(/\s+/g, ' ').slice(0, 160),
+    'настройки открываются шестерёнкой: семь разделов по порядку, все свёрнуты',
+    settingsFolds === settingsTitles.map((title) => `${title}:false`).join(', '),
+    settingsFolds,
   )
   check(
-    'синхронизация — первым разделом',
-    settings.indexOf('СИНХРОНИЗАЦИЯ') !== -1 && settings.indexOf('СИНХРОНИЗАЦИЯ') < settings.indexOf('ВАЛЮТА'),
-    settings.replace(/\s+/g, ' ').slice(0, 120),
-  )
-  check(
-    '«Импорт записей» — свёрнутым разделом между валютой и демо',
-    settings.indexOf('ИМПОРТ ЗАПИСЕЙ') > settings.indexOf('ВАЛЮТА') &&
-      settings.indexOf('ИМПОРТ ЗАПИСЕЙ') < settings.indexOf('ДЕМО-ДАННЫЕ') &&
-      !has(settings, 'Как подготовить файл'),
+    'у свёрнутых разделов содержимого не видно',
+    ['Сохранить копию', 'Добавить машину', 'Как подготовить файл', 'Открыть демо', 'Версия схемы'].every((each) => !has(settings, each)),
     settings.replace(/\s+/g, ' ').slice(0, 200),
+  )
+  check(
+    'копии ещё не было: у заголовка «копии нет» красным',
+    (await foldSummary('Копия данных')) === '· копии нет' && (await backupAlarm()) === true,
+    await foldSummary('Копия данных'),
   )
   await unfold('Импорт записей')
   const noCars = await screen()
@@ -757,6 +791,7 @@ async function scenario() {
     has(news, 'Парковки стали «Местами» — ссылка «Места ›»') && has(news, 'парковка, участок дороги или прочее'),
     line(news, 'Парковки стали'),
   )
+  check('«Что нового» — строка о копии данных', has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
   await unfold('Валюта')
@@ -835,6 +870,167 @@ async function scenario() {
 
   await importScenario()
   await doubleTapScenario()
+  await backupScenario()
+}
+
+/**
+ * Копия данных (#56): файл → база стёрта → восстановление из файла. Идёт
+ * последним: к этому моменту записи есть во всех хранилищах, а базу «avto»
+ * сценарий стирает.
+ */
+async function backupScenario() {
+  const STORES = ['cars', 'entries', 'points', 'routes', 'trips', 'parkings', 'parkingVisits', 'prefs', 'plans']
+  const READY = `document.querySelector('.fold__btn') !== null`
+  const tap = async (label, wait = 800) => {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(wait)
+  }
+  /** Все хранилища целиком, с метками удаления, — мимо экрана. */
+  const dump = () =>
+    run(`new Promise((done, fail) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const names = ${JSON.stringify(STORES)}
+        const tx = open.result.transaction(names)
+        const all = names.map((name) => [name, tx.objectStore(name).getAll()])
+        tx.oncomplete = () => { open.result.close(); done(Object.fromEntries(all.map(([name, got]) => [name, got.result]))) }
+        tx.onerror = () => fail(tx.error)
+      }
+    })`)
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const counts = (data) => STORES.map((store) => `${store} ${data?.[store]?.length}`).join(', ')
+  const total = (data) => STORES.reduce((sum, store) => sum + data[store].length, 0)
+
+  // ─ «Поделиться»: браузер прогона делиться файлами не умеет — подставное меню.
+  await go('/settings')
+  await run(`(() => {
+    window.__shared = []
+    window.__cancel = true
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true })
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ files }) => {
+      if (window.__cancel) throw new DOMException('закрыли меню', 'AbortError')
+      window.__shared.push({ name: files[0].name, type: files[0].type, text: await files[0].text() })
+    } })
+  })()`)
+  await go('/')
+  await go('/settings')
+  await unfold('Копия данных')
+  const opened = await screen()
+  check(
+    'в «Копии данных» — состояние, три кнопки и честная оговорка об удалённом',
+    has(opened, 'Копию ещё ни разу не забирали') &&
+      has(opened, 'Сохранить копию') &&
+      has(opened, 'Поделиться') &&
+      has(opened, 'Восстановить из копии') &&
+      has(opened, 'Удалённое в приложении копия не вернёт'),
+    line(opened, 'Копию ещё'),
+  )
+
+  // ─ Узкий телефон: ряд переносится, кнопки под палец, вбок не едет. Соседние
+  // разделы, раскрытые прежними шагами, свёрнуты: меряется «Копия данных».
+  await act(`
+    for (const el of document.querySelectorAll('.fold__btn[aria-expanded="true"]')) {
+      if (el.textContent.trim() !== 'Копия данных') el.click()
+    }
+  `)
+  await sleep(400)
+  for (const width of [320, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: true })
+    await sleep(300)
+    const fit = await run(`(() => {
+      const row = [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Сохранить копию').parentElement
+      return [...row.querySelectorAll('button')].filter((el) => {
+        const box = el.getBoundingClientRect()
+        return box.height < 44 || box.left < 0 || box.right > innerWidth || el.scrollWidth > el.clientWidth
+      }).map((el) => el.textContent.trim())
+        .concat(document.documentElement.scrollWidth > document.documentElement.clientWidth ? ['прокрутка вбок'] : []).join(', ')
+    })()`)
+    check(`кнопки копии на ширине ${width}: от 44 px, целиком, без прокрутки вбок`, fit === '', String(fit))
+  }
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  await tap('Поделиться')
+  check(
+    'меню «Поделиться» закрыли — ни ошибки, ни отметки о копии',
+    (await foldSummary('Копия данных')) === '· копии нет' &&
+      !has(await screen(), 'Копия отправлена') &&
+      !has(await screen(), 'закрыли меню'),
+    await foldSummary('Копия данных'),
+  )
+  await run('window.__cancel = false')
+  await tap('Поделиться')
+  const shared = await run('window.__shared')
+  check(
+    '«Поделиться» отдаёт avto-ГГГГ-ММ-ДД.txt текстом, отметка — «файлом сегодня»',
+    shared?.length === 1 &&
+      /^avto-\d{4}-\d{2}-\d{2}\.txt$/.test(shared[0].name) &&
+      shared[0].type === 'text/plain' &&
+      has(await screen(), 'Копия отправлена') &&
+      (await foldSummary('Копия данных')) === '· файлом сегодня' &&
+      (await backupAlarm()) === false,
+    `${shared?.[0]?.name}; ${await foldSummary('Копия данных')}`,
+  )
+
+  // ─ «Сохранить копию»: двойной тап — один файл, в нём все хранилища и ничего лишнего.
+  await catchFiles()
+  await act(`const button = byText('button', 'Сохранить копию'); button.click(); button.click()`)
+  await waitFor(`window.__files.length > 0`, 'файл копии')
+  await sleep(500)
+  const files = await run('window.__files')
+  const before = await dump()
+  check('к копии записи есть во всех хранилищах', STORES.every((store) => before?.[store]?.length > 0), counts(before))
+  check('двойной тап по «Сохранить копию» — файл один, avto-ГГГГ-ММ-ДД.json', files?.length === 1 && /^avto-\d{4}-\d{2}-\d{2}\.json$/.test(files[0].name), files?.map((file) => file.name).join(', '))
+  const { name, text } = files?.[0] ?? { name: 'нет', text: '{}' }
+  const saved = JSON.parse(text)
+  check(
+    'в файле все хранилища целиком, настроек устройства и токена нет',
+    saved.app === 'avto' && same(Object.keys(saved.data ?? {}).sort(), [...STORES].sort()) && STORES.every((store) => same(saved.data[store], before[store])) && !text.includes(GOOD_TOKEN) && !text.includes(REPO),
+    `${Object.keys(saved).join(', ')}; ${counts(saved.data)}`,
+  )
+  check('«Поделиться» и «Сохранить копию» отдают одни и те же данные', same(JSON.parse(shared?.[0]?.text ?? '{}').data, saved.data))
+
+  // ─ Мусор и чужая копия вместо файла: ошибка словами, база цела.
+  await restoreFrom('мусор.json', 'это не копия')
+  check('мусор вместо файла — ошибка, база цела', has(await screen(), 'Это не JSON') && same(await dump(), before), line(await screen(), 'JSON'))
+  await restoreFrom('чужая.json', JSON.stringify({ ...saved, app: 'trapeza' }))
+  check('копия другого приложения — ошибка, база цела', has(await screen(), 'Это копия другого приложения') && same(await dump(), before), line(await screen(), 'другого приложения'))
+
+  // ─ База стёрта, как при очистке данных браузера, — и восстановлена из файла.
+  const wiped = await run(`new Promise((done) => {
+    const drop = indexedDB.deleteDatabase('avto')
+    drop.onsuccess = () => done('стёрта')
+    drop.onerror = () => done('ошибка')
+  })`)
+  await reload(READY, 'настройки после очистки базы')
+  await sleep(1000)
+  const empty = await dump()
+  check('база стёрта: записей нет, «копии нет»', wiped === 'стёрта' && total(empty) === 0 && (await foldSummary('Копия данных')) === '· копии нет', counts(empty))
+
+  await unfold('Копия данных')
+  const picked = await act(`
+    let asked = false
+    field('backup-file').addEventListener('click', (event) => { event.preventDefault(); asked = true }, { once: true })
+    byText('button', 'Восстановить из копии').click()
+    return asked && field('backup-file').accept.includes('.json') && field('backup-file').accept.includes('.txt')
+  `)
+  check('«Восстановить из копии» открывает выбор .json и .txt', picked === true)
+  await restoreFrom(name, text)
+  const after = await dump()
+  check(
+    'восстановлено всё: записей столько же, те же id и содержимое',
+    same(after, before) && has(await screen(), `Загружено записей: ${total(before)}`),
+    `${line(await screen(), 'Загружено')}; ${counts(after)}`,
+  )
+  const cars = before.cars.filter((car) => !car.deleted && !car.archived).length
+  check('машины видны сразу, без перезагрузки', (await foldSummary('Машины')).startsWith(`· ${cars}`), await foldSummary('Машины'))
+  check('поле выбора сброшено: тот же файл выбирается второй раз', (await run(`document.querySelector('[name="backup-file"]').files.length`)) === 0)
+  await restoreFrom(name.replace('.json', '.txt'), text)
+  check(
+    'повторная загрузка, уже .txt, — «Ничего не изменилось»',
+    has(await screen(), 'Ничего не изменилось: в файле нет записей новее здешних') && same(await dump(), before),
+    line(await screen(), 'Ничего не'),
+  )
 }
 
 /**
@@ -2761,6 +2957,24 @@ async function demoScenario() {
     'в демо импорта нет: «В демо импорта нет», поля для ответа нет',
     has(await screen(), 'В демо импорта нет') && (await run(`document.querySelector('.import__text') === null`)) === true,
     line(await screen(), 'импорт'),
+  )
+
+  // ─ Копия в демо (#56) — с выдуманными данными: сохраняется и загружается без ошибок.
+  await unfold('Копия данных')
+  await catchFiles()
+  await tap('Сохранить копию', 0)
+  await waitFor(`window.__files.length > 0`, 'файл копии в демо')
+  await sleep(500)
+  const demoSaved = await screen()
+  const demoCopy = await run('window.__files[0]')
+  await restoreFrom('avto-demo.json', demoCopy?.text ?? '')
+  const demoRestored = await screen()
+  check(
+    'в демо копия сохраняется и загружается: в файле машины демо, ошибки нет',
+    has(demoSaved, 'Файл сохранён') &&
+      JSON.parse(demoCopy?.text ?? '{}').data?.cars?.some((car) => car.name === 'Нива') &&
+      has(demoRestored, 'Ничего не изменилось'),
+    `${demoCopy?.name}; ${line(demoRestored, 'Ничего не')}`,
   )
 
   // ─ Выход: свои записи на месте, полосы нет, демо-база стёрта.
