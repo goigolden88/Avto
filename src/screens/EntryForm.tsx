@@ -22,10 +22,7 @@ import { FUEL_HINTS, MISMATCH_PERCENT, type FuelField } from '../modules/log/fue
 import { formatMoney, formatNumber, parseNumber } from '../modules/log/numbers.ts'
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : 'Неизвестная ошибка'
-}
+import { notSaved, useOnce } from '../shared/ui/once.ts'
 
 /** Текстовые поля вида — строкой ввода. */
 const TEXT_FIELDS: readonly KindField[] = ['station', 'what', 'service', 'violation']
@@ -82,6 +79,7 @@ export function EntryForm({
   // Id новой записи — один на форму: повторное «Сохранить» после ошибки
   // перепишет ту же запись, а не заведёт вторую.
   const [newId] = useState(ulid)
+  const { busy, once } = useOnce()
 
   const check = checkDraft(draft)
   const odometerNote = odometerWarning(draft, base?.id ?? newId, entries, today())
@@ -95,29 +93,26 @@ export function EntryForm({
     options.push({ id: draft.carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
   }
 
-  async function save() {
-    setTried(true)
-    const result = buildEntry(draft, base, newId, nowIso())
-    if (!result.ok) return
+  async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await db.put('entries', result.entry)
-      await onSaved?.(result.entry)
-      onDone()
+      await once(async () => {
+        await work()
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
-  async function remove() {
-    if (!base) return
-    setError('')
-    try {
-      await db.remove('entries', base.id)
-      onDone()
-    } catch (failure) {
-      setError(describe(failure))
-    }
+  function save() {
+    setTried(true)
+    const result = buildEntry(draft, base, newId, nowIso())
+    if (!result.ok) return
+    void run(async () => {
+      await db.put('entries', result.entry)
+      await onSaved?.(result.entry)
+    })
   }
 
   const text = (field: 'station' | 'what' | 'service' | 'violation' | 'fuel' | 'note' | 'date' | 'paidDate') =>
@@ -246,7 +241,7 @@ export function EntryForm({
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        void save()
+        save()
       }}
     >
       <h2 className="entry-form__title">{base ? 'Запись' : 'Новая запись'}</h2>
@@ -319,11 +314,16 @@ export function EntryForm({
         ))}
       {error && <p className="error">{error}</p>}
 
-      {asking ? (
+      {asking && base ? (
         <div className="panel confirm">
           <p>Удалить запись? Это не отменить.</p>
           <div className="row">
-            <button type="button" className="btn btn--danger" onClick={() => void remove()}>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={busy}
+              onClick={() => void run(() => db.remove('entries', base.id))}
+            >
               Удалить
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -341,7 +341,7 @@ export function EntryForm({
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>

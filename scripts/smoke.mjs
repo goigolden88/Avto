@@ -23,7 +23,7 @@
  * скелет Авто-3 (главный экран, «Настройки», валюта, синхронизация, работа
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
- * (#24), планы (#34). Проверки
+ * (#24), планы (#34), двойной тап (#55). Проверки
  * прибавляются вместе с экранами.
  */
 
@@ -834,6 +834,7 @@ async function scenario() {
   await offline(false)
 
   await importScenario()
+  await doubleTapScenario()
 }
 
 /**
@@ -1972,6 +1973,212 @@ async function importScenario() {
       ['Заправка\t2 записи', 'Мойка\t1 запись', 'Ремонт\t1 запись', 'Штраф\t1 запись'].every((each) => has(totals, each)),
     flat(line(totals, '/км')),
   )
+}
+
+/**
+ * Двойной тап (#55, Я-49 «FamilyCore»): на каждой форме — два нажатия подряд
+ * в одной задаче браузера и третье сразу после перерисовки, потом счёт живых
+ * записей в базе. Первые два ловят флаг `useOnce`, третье — неактивную кнопку
+ * и постоянный номер новой записи. Сбой записи — кнопка снова доступна,
+ * введённое на месте, повтор второй записи не заводит. Своё — точки «Гараж»
+ * и «Дача», машины «Нива» и «Ока»; сценарий последний, за собой не убирает.
+ */
+async function doubleTapScenario() {
+  const tap = async (label, wait = 500) => {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(wait)
+  }
+  const value = (name) => run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+  /** Живые записи хранилища — мимо экрана. */
+  const live = (store) =>
+    run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const all = open.result.transaction('${store}').objectStore('${store}').getAll()
+        all.onsuccess = () => { open.result.close(); done(all.result.filter((each) => !each.deleted)) }
+      }
+    })`)
+  const count = async (store) => (await live(store)).length
+  /** «Сохранить» той формы, где стоит поле, — выражение на странице. */
+  const submitOf = (name) => `field('${name}').closest('form').querySelector('[type="submit"]')`
+  const button = (label) => `byText('button', ${JSON.stringify(label)})`
+  /** Нажатия по кнопке; отдаёт, стала ли она неактивной, пока первое пишется. */
+  const press = async (target) => {
+    const off = await act(`
+      const button = ${target}
+      button.click()
+      button.click()
+      return Promise.resolve().then(() => {
+        const off = button.disabled
+        button.click()
+        return off
+      })
+    `)
+    await sleep(800)
+    return off
+  }
+  /** Нажатия по кнопке — и сколько живых записей прибавилось. */
+  const once = async (what, store, target, expected = 1) => {
+    const before = await count(store)
+    const off = await press(target)
+    const added = (await count(store)) - before
+    check(`двойной тап: ${what}`, added === expected && off === true, `прибавилось ${added}, кнопка ${off ? 'неактивна' : 'активна'}`)
+  }
+  /** Запись в хранилище `name` падает, остальные идут. Метка `dirty` пишется после самой записи: её сбой — сбой после записи. */
+  const breakStore = (name) =>
+    run(`(() => {
+      window.__put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === '${name}') throw new Error('сбой прогона')
+        return window.__put.apply(this, args)
+      }
+    })()`)
+  const mendStores = () => run(`(() => { IDBObjectStore.prototype.put = window.__put })()`)
+  const enabled = (target) => act(`return ${target}.disabled === false`)
+
+  // ─ Точки: форма, открытая второй раз, — новая запись, а не правка прошлой.
+  await go('/routes')
+  await waitFor(`document.querySelector('.routes .fold__btn') !== null`, 'вкладка «Маршруты»')
+  await unfold('Точки')
+  for (const name of ['Гараж', 'Дача']) {
+    await tap('Добавить точку')
+    await act(`set(field('point-name'), '${name}'); set(field('point-city'), 'Тверь')`)
+    await sleep(200)
+    await once(`точка «${name}» — одна`, 'points', submitOf('point-name'))
+  }
+  const names = (await live('points')).map((point) => point.name)
+  check('две точки подряд — обе в базе', names.includes('Гараж') && names.includes('Дача'), names.join(', '))
+
+  // ─ Маршрут.
+  await tap('Добавить маршрут')
+  await act(`choose(field('route-from'), optionByText('route-from', 'Гараж')); choose(field('route-to'), optionByText('route-to', 'Дача')); set(field('route-name'), 'напрямик')`)
+  await sleep(200)
+  await once('маршрут — один', 'routes', submitOf('route-name'))
+
+  // ─ Поездка вручную; следом — сбой после записи: повтор переписывает ту же.
+  const newTrip = async (minutes) => {
+    await tap('Вписать поездку')
+    await act(`choose(field('trip-route'), optionByText('trip-route', 'Гараж → Дача · напрямик')); set(field('trip-start'), '07:20'); set(field('trip-minutes'), '${minutes}')`)
+    await sleep(200)
+  }
+  await newTrip(41)
+  await once('поездка вручную — одна', 'trips', submitOf('trip-minutes'))
+  await newTrip(43)
+  const tripsBefore = await count('trips')
+  await breakStore('dirty')
+  await act(`${submitOf('trip-minutes')}.click()`)
+  await sleep(600)
+  await mendStores()
+  check(
+    'сбой записи поездки: ошибка видна, минуты на месте, «Сохранить» снова доступна',
+    has(await screen(), 'не записалось: Error: сбой прогона') && (await value('trip-minutes')) === '43' && (await enabled(submitOf('trip-minutes'))) === true,
+    line(await screen(), 'не записалось'),
+  )
+  await press(submitOf('trip-minutes'))
+  const tripsAdded = (await count('trips')) - tripsBefore
+  check('сбой после записи и повтор — поездка одна', tripsAdded === 1, `прибавилось ${tripsAdded}`)
+
+  // ─ Замер: «Приехал» и «Вписать минуты».
+  const start = async () => {
+    await act(`[...document.querySelectorAll('.pair__route')].find((el) => el.textContent.includes('напрямик')).querySelector('button').click()`)
+    await sleep(600)
+  }
+  await start()
+  await once('«Приехал» — поездка одна', 'trips', button('Приехал'))
+  await start()
+  await tap('Вписать минуты', 300)
+  await act(`set(field('timer-minutes'), '47')`)
+  await sleep(200)
+  await once('«Вписать минуты» — поездка одна', 'trips', submitOf('timer-minutes'))
+
+  // ─ Место и отметка.
+  await go('/routes/parkings')
+  await waitFor(`document.querySelector('.parkings .row') !== null`, 'экран мест')
+  await tap('Добавить место')
+  await act(`set(field('parking-where'), 'у гаража'); set(field('parking-city'), 'Тверь')`)
+  await sleep(200)
+  await once('место — одно', 'parkings', submitOf('parking-where'))
+  await tap('Отметить')
+  await act(`choose(field('visit-place'), optionByText('visit-place', 'у гаража · Тверь'))`)
+  await sleep(200)
+  await tap('сразу', 200)
+  await once('отметка — одна', 'parkingVisits', submitOf('visit-place'))
+
+  // ─ Машины: форма внутри общего блока. Две подряд — две; архив и удаление — тоже по одному разу.
+  await go('/settings')
+  await unfold('Машины')
+  for (const name of ['Нива', 'Ока']) {
+    await tap('Добавить машину')
+    await act(`set(field('car-name'), '${name}')`)
+    await sleep(200)
+    await once(`машина «${name}» — одна`, 'cars', submitOf('car-name'))
+  }
+  const cars = (await live('cars')).map((car) => car.name)
+  check('две машины подряд — обе в базе', cars.includes('Нива') && cars.includes('Ока'), cars.join(', '))
+  const openCar = async (name) => {
+    await act(`[...document.querySelectorAll('.car')].find((el) => el.textContent.includes('${name}')).click()`)
+    await sleep(400)
+  }
+  const archived = async () => (await live('cars')).find((car) => car.name === 'Ока')?.archived === true
+  await openCar('Ока')
+  await once('«В архив» — машина в архиве', 'cars', button('В архив'), 0)
+  check('машина ушла в архив', (await archived()) === true)
+  await openCar('Ока')
+  await once('«Вернуть из архива» — машина снова активна', 'cars', button('Вернуть из архива'), 0)
+  check('машина вернулась из архива', (await archived()) === false)
+  await openCar('Ока')
+  await tap('Удалить', 300)
+  await once('удаление машины — ушла одна', 'cars', button('Удалить'), -1)
+
+  // ─ Регулярный план: план один; «Сделано» — одна запись и один следующий, и после сбоя тоже.
+  await go('/plans')
+  await waitFor(`document.querySelector('.plans .home-empty, .plans .plans__add') !== null`, 'вкладка «Планы»')
+  const donePlan = async () => {
+    await act(`
+      const row = [...document.querySelectorAll('.plan')].find((el) => el.textContent.includes('сменить фильтр'))
+      ;[...row.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Сделано').click()
+    `)
+    await sleep(500)
+    await act(`set(field('amount'), '1500')`)
+    await sleep(200)
+  }
+  await tap('Добавить план')
+  await act(`set(field('plan-what'), 'сменить фильтр')`)
+  await sleep(100)
+  await tap('Регулярно', 200)
+  await act(`set(field('plan-every'), '6')`)
+  await sleep(200)
+  await once('план — один', 'plans', submitOf('plan-what'))
+
+  await donePlan()
+  const entriesBefore = await count('entries')
+  await once('«Сделано» у регулярного — следующий план один', 'plans', submitOf('amount'))
+  const entriesAdded = (await count('entries')) - entriesBefore
+  check('«Сделано» — запись «Ремонт» одна', entriesAdded === 1, `прибавилось ${entriesAdded}`)
+
+  await donePlan()
+  const before = { plans: await count('plans'), entries: await count('entries') }
+  await breakStore('dirty')
+  await act(`${submitOf('amount')}.click()`)
+  await sleep(600)
+  await mendStores()
+  check(
+    'сбой «Сделано»: ошибка видна, сумма на месте, «Сохранить» снова доступна',
+    has(await screen(), 'не записалось: Error: сбой прогона') && (await value('amount')) === '1500' && (await enabled(submitOf('amount'))) === true,
+    line(await screen(), 'не записалось'),
+  )
+  await press(submitOf('amount'))
+  const added = { plans: (await count('plans')) - before.plans, entries: (await count('entries')) - before.entries }
+  check('сбой «Сделано» и повтор — запись одна, следующий план один', added.plans === 1 && added.entries === 1, JSON.stringify(added))
+
+  // ─ Запись журнала.
+  await go('/')
+  await waitFor(HOME_READY, 'журнал перед двойным тапом')
+  await tap('Добавить запись')
+  await tap('Мойка', 200)
+  await act(`set(field('amount'), '777')`)
+  await sleep(200)
+  await once('запись журнала — одна', 'entries', submitOf('amount'))
 }
 
 /**

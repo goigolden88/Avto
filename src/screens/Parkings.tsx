@@ -44,11 +44,8 @@ import { pointNames } from '../modules/routes/routes.ts'
 import { formatDateLoose, nowIso, plural, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useParkings, type ParkingsData } from './useParkings.ts'
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : 'Неизвестная ошибка'
-}
 
 /** Что открыто вместо экрана: форма места или отметки. `id` / `base` нет — новая. */
 type Mode =
@@ -370,6 +367,12 @@ function Errors({ list }: { list: readonly string[] }) {
   ))
 }
 
+/*
+ * Запись в формах ниже — одна за раз (`useOnce`, Я-49 «FamilyCore»), а id
+ * новой записи — один на открытую форму: «Сохранить» после сбоя перепишет
+ * ту же запись, а не заведёт вторую.
+ */
+
 /**
  * Форма места: вид — кнопкой, у нового — парковка; где и город
  * обязательны; город нового — из последнего места,
@@ -394,8 +397,10 @@ function ParkingForm({
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
+  const [newId] = useState(ulid)
   const base = mode.id === null ? undefined : data.parkings.find((parking) => parking.id === mode.id)
-  const result = buildParking(mode.draft, base, ulid(), nowIso())
+  const result = buildParking(mode.draft, base, newId, nowIso())
   const count = base ? visitsOf(base.id, data.visits).length : 0
 
   const points = sortPoints(data.points).map((point) => ({ id: point.id, name: point.name }))
@@ -406,10 +411,12 @@ function ParkingForm({
   async function run(work: () => Promise<unknown>, after: () => void) {
     setError('')
     try {
-      await work()
-      after()
+      await once(async () => {
+        await work()
+        after()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -503,7 +510,7 @@ function ParkingForm({
             </p>
           )}
           <div className="row row--wrap">
-            <button type="button" className="btn btn--danger" onClick={() => remove(base)}>
+            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(base)}>
               {count === 0 ? 'Удалить' : 'Удалить с отметками'}
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -521,7 +528,7 @@ function ParkingForm({
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>
@@ -542,9 +549,11 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
+  const [newId] = useState(ulid)
   const kind = kindOf(data.parkings.find((parking) => parking.id === draft.parkingId))
   const texts = KIND_TEXTS[kind]
-  const result = buildVisit(draft, base, ulid(), nowIso(), kind)
+  const result = buildVisit(draft, base, newId, nowIso(), kind)
 
   const places = parkingsByCity(data.parkings).flatMap((group) =>
     group.parkings.map((parking) => ({ id: parking.id, name: `${parking.where} · ${parking.city}` })),
@@ -556,10 +565,12 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await work()
-      onDone()
+      await once(async () => {
+        await work()
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -635,7 +646,12 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
         <div className="panel confirm">
           <p>Удалить отметку? Это не отменить.</p>
           <div className="row">
-            <button type="button" className="btn btn--danger" onClick={() => void run(() => db.remove('parkingVisits', base.id))}>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={busy}
+              onClick={() => void run(() => db.remove('parkingVisits', base.id))}
+            >
               Удалить
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -653,7 +669,7 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>
