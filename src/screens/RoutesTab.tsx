@@ -46,12 +46,9 @@ import {
 import { formatDateLoose, nowIso, plural, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { useNow, useRoutes, useTimer, type RoutesData } from './useRoutes.ts'
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : 'Неизвестная ошибка'
-}
 
 /** Что открыто вместо вкладки: форма точки, маршрута или поездки. `id` / `base` нет — новая. */
 type Mode =
@@ -435,6 +432,9 @@ function TimerCard({
   const [tried, setTried] = useState(false)
   const [carId, setCarId] = useState(() => defaultCarId(log.cars, log.entries, mainId) ?? '')
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
+  // Id поездки — один на карточку: повтор после сбоя перепишет ту же.
+  const [newId] = useState(ulid)
 
   const route = routeAlive(timer.routeId, data.routes, data.points)
   const minutes = timerMinutes(timer, now)
@@ -445,10 +445,12 @@ function TimerCard({
     if (!route) return
     setError('')
     try {
-      await db.put('trips', tripFromTimer(timer, value, source, carId || null, ulid(), nowIso()))
-      onDone()
+      await once(async () => {
+        await db.put('trips', tripFromTimer(timer, value, source, carId || null, newId, nowIso()))
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -513,7 +515,7 @@ function TimerCard({
             <button type="button" className="btn" onClick={() => setTyping(null)}>
               Отмена
             </button>
-            <button type="submit" className="btn btn--primary">
+            <button type="submit" className="btn btn--primary" disabled={busy}>
               Сохранить
             </button>
           </div>
@@ -521,7 +523,7 @@ function TimerCard({
       ) : (
         <div className="row row--wrap">
           {route && !overdue && (
-            <button type="button" className="btn btn--primary" onClick={() => void save(minutes, 'timer')}>
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void save(minutes, 'timer')}>
               Приехал
             </button>
           )}
@@ -537,7 +539,7 @@ function TimerCard({
               Вписать минуты
             </button>
           )}
-          <button type="button" className="btn btn--danger" onClick={onDone}>
+          <button type="button" className="btn btn--danger" disabled={busy} onClick={onDone}>
             Выбросить
           </button>
         </div>
@@ -579,6 +581,12 @@ function Errors({ list }: { list: readonly string[] }) {
   ))
 }
 
+/*
+ * Запись в формах ниже — одна за раз (`useOnce`, Я-49 «FamilyCore»), а id
+ * новой записи — один на открытую форму: «Сохранить» после сбоя перепишет
+ * ту же запись, а не заведёт вторую.
+ */
+
 /**
  * Форма точки: имя и город; город новой — из последней заведённой. Точку
  * из маршрутов и у мест любого вида не удалить — сначала маршруты и места.
@@ -598,17 +606,21 @@ function PointForm({
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
+  const [newId] = useState(ulid)
   const base = mode.id === null ? undefined : data.points.find((point) => point.id === mode.id)
-  const result = buildPoint(mode.draft, base, ulid(), nowIso())
+  const result = buildPoint(mode.draft, base, newId, nowIso())
   const block = base ? pointDeleteBlock(base.id, data.routes, data.parkings) : null
 
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await work()
-      onDone()
+      await once(async () => {
+        await work()
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -653,7 +665,12 @@ function PointForm({
             <>
               <p>Удалить точку «{base.name}»?</p>
               <div className="row">
-                <button type="button" className="btn btn--danger" onClick={() => void run(() => db.remove('points', base.id))}>
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  disabled={busy}
+                  onClick={() => void run(() => db.remove('points', base.id))}
+                >
                   Удалить
                 </button>
                 <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -673,7 +690,7 @@ function PointForm({
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>
@@ -701,18 +718,22 @@ function RouteForm({
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
+  const [newId] = useState(ulid)
   const base = mode.id === null ? undefined : data.routes.find((route) => route.id === mode.id)
-  const result = buildRoute(mode.draft, base, ulid(), nowIso())
+  const result = buildRoute(mode.draft, base, newId, nowIso())
   const points = sortPoints(data.points)
   const count = base ? tripsOf(base.id, data.trips).length : 0
 
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await work()
-      onDone()
+      await once(async () => {
+        await work()
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -782,7 +803,7 @@ function RouteForm({
             </p>
           )}
           <div className="row row--wrap">
-            <button type="button" className="btn btn--danger" onClick={() => remove(base)}>
+            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(base)}>
               {count === 0 ? 'Удалить' : 'Удалить с поездками'}
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -800,7 +821,7 @@ function RouteForm({
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>
@@ -832,7 +853,9 @@ function TripForm({
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
-  const result = buildTrip(draft, base, ulid(), nowIso())
+  const { busy, once } = useOnce()
+  const [newId] = useState(ulid)
+  const result = buildTrip(draft, base, newId, nowIso())
   const names = pointNames(data.points)
 
   const routes = pairsOf(data.routes, data.points)
@@ -851,10 +874,12 @@ function TripForm({
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await work()
-      onDone()
+      await once(async () => {
+        await work()
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -919,7 +944,12 @@ function TripForm({
         <div className="panel confirm">
           <p>Удалить поездку? Это не отменить.</p>
           <div className="row">
-            <button type="button" className="btn btn--danger" onClick={() => void run(() => db.remove('trips', base.id))}>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={busy}
+              onClick={() => void run(() => db.remove('trips', base.id))}
+            >
               Удалить
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -937,7 +967,7 @@ function TripForm({
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>

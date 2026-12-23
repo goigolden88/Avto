@@ -18,11 +18,8 @@ import { formatNumber } from '../modules/log/numbers.ts'
 import { ulid } from '../shared/core/id.ts'
 import { nowIso, plural } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useLog, useMainCar } from './useLog.ts'
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : 'Неизвестная ошибка'
-}
 
 /** Госномер, топливо и бак — строкой под названием. */
 function carLine(car: Car): string {
@@ -53,6 +50,7 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   const main = useMainCar()
   const [mode, setMode] = useState<Mode>(null)
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
   const top = useRef<HTMLDivElement>(null)
 
   const loaded = data !== null
@@ -68,16 +66,18 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await work()
-      setMode(null)
+      await once(async () => {
+        await work()
+        setMode(null)
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
-  function save(id: string | null, draft: CarDraft) {
+  function save(id: string | null, draft: CarDraft, newId: string) {
     const base = id === null ? undefined : cars.find((car) => car.id === id)
-    const result = buildCar(draft, base, ulid(), nowIso())
+    const result = buildCar(draft, base, newId, nowIso())
     if (!result.ok) {
       setMode({ kind: 'edit', id, draft, errors: result.errors })
       return
@@ -116,7 +116,8 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                       mode={mode}
                       car={car}
                       onChange={(draft) => setMode({ ...mode, draft })}
-                      onSave={() => save(car.id, mode.draft)}
+                      busy={busy}
+                      onSave={(newId) => save(car.id, mode.draft, newId)}
                       onCancel={() => setMode(null)}
                       onArchive={() => setArchived(car, !car.archived)}
                       onDelete={() => setMode({ kind: 'delete', id: car.id })}
@@ -143,11 +144,11 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                       </>
                     )}
                     <div className="row row--wrap">
-                      <button type="button" className="btn btn--danger" onClick={() => remove(car)}>
+                      <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(car)}>
                         {count === 0 ? 'Удалить' : 'Удалить с записями'}
                       </button>
                       {count > 0 && !car.archived && (
-                        <button type="button" className="btn" onClick={() => setArchived(car, true)}>
+                        <button type="button" className="btn" disabled={busy} onClick={() => setArchived(car, true)}>
                           В архив
                         </button>
                       )}
@@ -180,7 +181,8 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
             <CarForm
               mode={mode}
               onChange={(draft) => setMode({ ...mode, draft })}
-              onSave={() => save(null, mode.draft)}
+              busy={busy}
+              onSave={(newId) => save(null, mode.draft, newId)}
               onCancel={() => setMode(null)}
             />
           ) : (
@@ -219,10 +221,15 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   )
 }
 
-/** Форма машины: название обязательно, остальное — по желанию. */
+/**
+ * Форма машины: название обязательно, остальное — по желанию. Id новой
+ * машины живёт столько же, сколько форма, и уходит в `onSave`: «Сохранить»
+ * после сбоя перепишет ту же машину, а открытая заново форма заведёт другую.
+ */
 function CarForm({
   mode,
   car,
+  busy,
   onChange,
   onSave,
   onCancel,
@@ -231,13 +238,16 @@ function CarForm({
 }: {
   mode: { draft: CarDraft; errors: string[] }
   car?: Car
+  /** Идёт запись — кнопки, которые пишут в базу, неактивны. */
+  busy: boolean
   onChange: (draft: CarDraft) => void
-  onSave: () => void
+  onSave: (newId: string) => void
   onCancel: () => void
   onArchive?: () => void
   onDelete?: () => void
 }) {
   const { draft, errors } = mode
+  const [newId] = useState(ulid)
   const field = (key: keyof CarDraft) => (event: { target: { value: string } }) =>
     onChange({ ...draft, [key]: event.target.value })
 
@@ -246,7 +256,7 @@ function CarForm({
       className="form"
       onSubmit={(event) => {
         event.preventDefault()
-        onSave()
+        onSave(newId)
       }}
     >
       <label className="field">
@@ -292,14 +302,14 @@ function CarForm({
           </button>
         )}
         {car && onArchive && (
-          <button type="button" className="btn" onClick={onArchive}>
+          <button type="button" className="btn" disabled={busy} onClick={onArchive}>
             {car.archived ? 'Вернуть из архива' : 'В архив'}
           </button>
         )}
         <button type="button" className="btn" onClick={onCancel}>
           Отмена
         </button>
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           Сохранить
         </button>
       </div>

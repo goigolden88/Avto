@@ -29,16 +29,20 @@ import {
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { EntryForm } from './EntryForm.tsx'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { usePlans } from './usePlans.ts'
 
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : 'Неизвестная ошибка'
-}
-
-/** Что открыто вместо списка: форма плана (`id` нет — новый) или запись «Ремонт» по «Сделано». */
-type Mode = { kind: 'plan'; id: string | null; draft: PlanDraft } | { kind: 'done'; plan: Plan; draft: EntryDraft } | null
+/**
+ * Что открыто вместо списка: форма плана (`id` нет — новый) или запись «Ремонт»
+ * по «Сделано». `nextId` — id следующего регулярного плана, один на открытое
+ * «Сделано»: повтор после сбоя перепишет тот же, а не заведёт второй.
+ */
+type Mode =
+  | { kind: 'plan'; id: string | null; draft: PlanDraft }
+  | { kind: 'done'; plan: Plan; nextId: string; draft: EntryDraft }
+  | null
 
 /**
  * Вкладка «Планы» (Р-28): ремонт и ТО по машине — со сроком, «с… по…»,
@@ -69,7 +73,7 @@ export function Plans() {
     if (mode?.kind === 'plan') {
       body = <PlanForm mode={mode} plans={plans} cars={log.data.cars} onChange={setMode} onDone={() => setMode(null)} />
     } else if (mode?.kind === 'done') {
-      const plan = mode.plan
+      const { plan, nextId } = mode
       body = (
         <>
           <p className="muted plans__done-note">
@@ -81,7 +85,7 @@ export function Plans() {
             entries={log.data.entries}
             currency={log.data.currency}
             // План — из базы, а не с экрана: его могли поправить или уже сделать на другом устройстве.
-            onSaved={async (entry) => db.putMany('plans', completePlan((await db.get('plans', plan.id)) ?? plan, entry, ulid(), nowIso()))}
+            onSaved={async (entry) => db.putMany('plans', completePlan((await db.get('plans', plan.id)) ?? plan, entry, nextId, nowIso()))}
             onDone={() => setMode(null)}
           />
         </>
@@ -130,7 +134,7 @@ function Overview({
 
   function done(plan: Plan) {
     const fuel = cars.find((car) => car.id === plan.carId)?.fuel
-    open({ kind: 'done', plan, draft: doneDraft(plan, fuel, today()) })
+    open({ kind: 'done', plan, nextId: ulid(), draft: doneDraft(plan, fuel, today()) })
   }
 
   const edit = (plan: Plan) => open({ kind: 'plan', id: plan.id, draft: planDraftOf(plan) })
@@ -264,6 +268,7 @@ function PlanForm({
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
+  const { busy, once } = useOnce()
   const [newId] = useState(ulid)
   const { draft } = mode
   const base = mode.id === null ? undefined : plans.find((plan) => plan.id === mode.id)
@@ -272,10 +277,12 @@ function PlanForm({
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
-      await work()
-      onDone()
+      await once(async () => {
+        await work()
+        onDone()
+      })
     } catch (failure) {
-      setError(describe(failure))
+      setError(notSaved(failure))
     }
   }
 
@@ -381,7 +388,12 @@ function PlanForm({
         <div className="panel confirm">
           <p>Удалить план «{base.what}»? Это не отменить.</p>
           <div className="row">
-            <button type="button" className="btn btn--danger" onClick={() => void run(() => db.remove('plans', base.id))}>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={busy}
+              onClick={() => void run(() => db.remove('plans', base.id))}
+            >
               Удалить
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -399,7 +411,7 @@ function PlanForm({
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>
