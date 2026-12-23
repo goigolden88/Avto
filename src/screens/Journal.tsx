@@ -25,6 +25,7 @@ import {
   type LogFilter,
 } from '../modules/log/filter.ts'
 import { formatMoney } from '../modules/log/numbers.ts'
+import { odometersOf, SUSPECT_TEXT, suspectsText } from '../modules/log/odometer.ts'
 import {
   basisText,
   CHEAP_SPAN,
@@ -49,7 +50,8 @@ type Editing = { draft: EntryDraft; base?: Entry } | null
  * Журнал на «Главной» (Р-03): заправки, мойки, ремонты, штрафы и прочее
  * одним списком, свежие сверху. Отбор — по машине, виду и периоду; рядом
  * с ним — сколько записей показано. Под отбором — «Итоги» (Р-23), у
- * заправки в строке — км с прошлой, рост цены и полоска бака (Р-25).
+ * заправки в строке — км с прошлой, рост цены и полоска бака (Р-25). У записи
+ * любого вида, чей пробег не сходится с соседними, — пометка (Р-32).
  *
  * Без активной машины записи не завести — сначала машина, кнопкой в
  * «Настройки». Запись, чья машина ещё не приехала синхронизацией, в журнале
@@ -91,7 +93,8 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
   const shown = sortEntries(filterEntries(entries, filter))
   const total = entries.length
   // По всему журналу, а не по показанному: прошлая заправка могла остаться за отбором.
-  const notes = fuelNotes(entries)
+  const odometers = odometersOf(entries)
+  const notes = fuelNotes(entries, odometers)
 
   return (
     <div className="journal">
@@ -157,6 +160,7 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
                           {details && ` · ${details}`}
                         </span>
                         {calc && <span className="muted">{calc}</span>}
+                        {odometers.get(entry.carId)?.suspects.has(entry.id) && <span className="warning">{SUSPECT_TEXT}</span>}
                         {tank && (
                           <span className="tank">
                             <span className="tank__bar" aria-hidden="true">
@@ -222,6 +226,7 @@ function Totals({
                     : `топливо ${perKmText(each.fuelMoney, each.distance, currency)} · всё ${perKmText(each.allMoney, each.distance, currency)}`}
                 </span>
                 <span className="muted">{basisText(each)}</span>
+                {each.suspects > 0 && <span className="warning">{suspectsText(each.suspects)}</span>}
                 {each.consumption && <span>Средний расход {consumptionText(each.consumption)}</span>}
               </li>
             ))}

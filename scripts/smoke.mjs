@@ -2280,6 +2280,39 @@ async function journalScenario() {
   )
   check('АЗС подешевле — по возрастанию средней цены: Лукойл 50 $/л дешевле Газпрома', stationsOrder === 'Лукойл < Газпром', stationsOrder)
 
+  // Лишний ноль в пробеге (Р-32): пометка под записью и в «Итогах», километры
+  // не взяты; верное число — пометок нет. На узком экране пометка — в строке.
+  const suspectMark = 'пробег не сходится с соседними записями'
+  const setOdometer = async (km) => {
+    await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Газпром'))?.click()`)
+    await sleep(500)
+    await act(`set(field('odometer'), '${km}')`)
+    await sleep(200)
+    await tap('Сохранить', 800)
+  }
+  await setOdometer('106000')
+  journal = await rows()
+  totals = await screen()
+  check('лишний ноль в пробеге — пометка под записью, без «+N км с прошлой»', has(journal, suspectMark) && !has(journal, 'км с прошлой'), journal)
+  check(
+    '«Итоги»: пробег одной записи не взят, вместо копеечной цены — «мало данных»',
+    has(totals, 'пробег 1 записи не сходится с соседними — не взят') && has(totals, 'по 1 записи из 2') && has(totals, 'мало данных'),
+    flat(line(totals, 'не взят')),
+  )
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const marks = await run(`(() => {
+    const all = [...document.querySelectorAll('.entry .warning, .totals__car .warning')]
+    const inside = all.every((el) => { const box = el.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth })
+    return { count: all.length, inside, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check('на узком экране пометки целиком, прокрутки вбок нет', marks?.count === 2 && marks.inside === true && marks.sideways <= 0, JSON.stringify(marks))
+  await setOdometer('10600')
+  journal = await rows()
+  check('верное число — пометки нет, километры снова видны', !has(journal, suspectMark) && has(journal, '+600 км с прошлой'), journal)
+
   // Удаление пересчитывает сразу: строки и «Итоги» снова про одну заправку.
   await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Газпром'))?.click()`)
   await sleep(500)

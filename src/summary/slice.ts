@@ -4,7 +4,7 @@
  * Четыре отрезка ядра — прошлая и идущая неделя, прошлый и идущий месяц. В
  * отрезке — строки по каждой машине, итога по машинам нет: траты всего и по
  * видам, число штрафов и ремонтов, пробег и цена километра. Пробег — тем же
- * правилом, что «Итоги» (Р-23, `distanceOf`). «Требует внимания» — неоплаченные
+ * правилом, что «Итоги» (Р-23, Р-32, `odometerIn`). «Требует внимания» — неоплаченные
  * штрафы по всем машинам одним пунктом.
  *
  * Читает только синхронизируемое: машины, журнал и общие настройки (валюта).
@@ -20,7 +20,8 @@
 import type { Car, Entry, EntryKind, StoreRecord } from '../app/model.ts'
 import { KINDS, KIND_LABELS } from '../modules/log/entries.ts'
 import { round2 } from '../modules/log/numbers.ts'
-import { distanceOf, sum } from '../modules/log/stats.ts'
+import { odometerIn, odometersOf, type Odometer } from '../modules/log/odometer.ts'
+import { sum } from '../modules/log/stats.ts'
 import { readCurrency } from '../modules/prefs/prefs.ts'
 import { inPeriod, plural, type DateStr } from '../shared/core/dates.ts'
 import {
@@ -97,12 +98,8 @@ export function odometerBasis(withOdometer: number, records: number): string {
 /** Подпись машины без имени: имя обязательно, но испорченная запись бывает. */
 const NO_NAME = 'Машина без имени'
 
-function isNumber(value: number | undefined): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
-/** Строки одной машины за отрезок. `own` — её записи в отрезке, `entries` — все живые для пробега. */
-function carMetrics(car: Car, own: readonly Entry[], entries: readonly Entry[], period: SummaryPeriod, money: Money): Metric[] {
+/** Строки одной машины за отрезок. `own` — её записи в отрезке, `odometer` — её показания за всё время. */
+function carMetrics(car: Car, own: readonly Entry[], odometer: Odometer | undefined, period: SummaryPeriod, money: Money): Metric[] {
   const name = car.name.trim() || NO_NAME
   const label = (what: string) => `${name}: ${what}`
   const key = (suffix: string) => `car.${car.id}.${suffix}`
@@ -130,8 +127,8 @@ function carMetrics(car: Car, own: readonly Entry[], entries: readonly Entry[], 
     { key: key('repair.count'), label: label('число ремонтов'), value: { n: ofKind('repair').length, unit: 'count' }, basis: countBasis(records) },
   )
 
-  const distance = distanceOf(car.id, entries, period)
-  const basis = odometerBasis(own.filter((entry) => isNumber(entry.odometer)).length, records)
+  const { distance, taken } = odometerIn(odometer, period)
+  const basis = odometerBasis(taken, records)
   if (distance === null || distance <= 0) {
     const text = distance === null ? 'показаний пробега меньше двух' : 'пробег по одометру не больше нуля'
     const notEnough: Value = { unknown: UNKNOWN.notEnough, text }
@@ -152,6 +149,7 @@ function periodSummary(
   period: SummaryPeriod,
   cars: readonly Car[],
   entries: readonly Entry[],
+  odometers: ReadonlyMap<string, Odometer>,
   day: DateStr,
   money: Money,
 ): PeriodSummary {
@@ -165,7 +163,7 @@ function periodSummary(
     const own = inside.filter((entry) => entry.carId === car.id)
     // Машина в архиве без записей в отрезке — без строк.
     if (car.archived === true && own.length === 0) return []
-    return carMetrics(car, own, entries, period, money)
+    return carMetrics(car, own, odometers.get(car.id), period, money)
   })
   return { ...period, through, metrics }
 }
@@ -197,11 +195,12 @@ export function summary(data: SliceData, day: DateStr): SummaryBody {
   const cars = data.cars.filter((car) => !car.deleted).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const carIds = new Set(cars.map((car) => car.id))
   const entries = data.entries.filter((entry) => !entry.deleted && carIds.has(entry.carId))
+  const odometers = odometersOf(entries)
   const sign = readCurrency(data.prefs)
   const money: Money = { code: currencyCode(sign), sign }
 
   return {
-    periods: summaryPeriods(day).map((period) => periodSummary(period, cars, entries, day, money)),
+    periods: summaryPeriods(day).map((period) => periodSummary(period, cars, entries, odometers, day, money)),
     attention: attentionOf(entries, day),
   }
 }

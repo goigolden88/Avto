@@ -199,7 +199,7 @@ describe('итоги: цена километра', () => {
       [entry('A', { date: '2026-10-01', odometer: 1000 }), entry('B', { date: '2026-10-09', odometer: 100 })],
       month('2026-10'),
     )
-    expect(back.cars[0]?.distance).toBe(-900)
+    expect(back.cars[0]?.distance).toBeNull()
     expect(perKm(2000, -900)).toBeNull()
   })
 
