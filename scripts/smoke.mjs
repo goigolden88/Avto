@@ -791,6 +791,7 @@ async function scenario() {
     has(news, 'Парковки стали «Местами» — ссылка «Места ›»') && has(news, 'парковка, участок дороги или прочее'),
     line(news, 'Парковки стали'),
   )
+  check('«Что нового» — строка о «Без траты»', has(news, 'Планы: «Сделано» теперь можно и без суммы'), line(news, 'без суммы'))
   check('«Что нового» — строка о копии данных', has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
@@ -1686,8 +1687,9 @@ async function parkingsScenario() {
  * по пробегу с последним пробегом журнала, строка «пора» на «Главной»,
  * правка и удаление, «Сделано» с отменой и с сохранением, свёрнутое
  * «Сделано» помнится. Машина к этому моменту одна — «Солярис 2», в журнале
- * одна заправка сегодня с пробегом 10 000 км. Запись «Ремонт» из «Сделано»
- * в конце удаляется: дальше сценарий ждёт в журнале одну запись.
+ * одна заправка сегодня с пробегом 10 000 км. Записи из «Сделано»
+ * в конце удаляются: дальше сценарий ждёт в журнале одну запись. Там же —
+ * «Без траты», «Вернуть в планы» и вид записи «Прочее» (#57, Р-34).
  */
 async function plansScenario() {
   const tap = async (label, wait = 500) => {
@@ -2009,6 +2011,167 @@ async function plansScenario() {
     has(await screen(), '1 запись') && !has(await screen(), 'заменить ремень ГРМ') && !has(await screen(), 'заменить масло'),
     flat(line(await screen(), 'запис')),
   )
+
+  // ─ «Без траты» и «Вернуть в планы» (#57, Р-34).
+  const entriesInBase = () =>
+    run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const all = open.result.transaction('entries').objectStore('entries').getAll()
+        all.onsuccess = () => { open.result.close(); done(all.result.filter((entry) => !entry.deleted)) }
+      }
+    })`)
+  const named = async (what) => (await plansInBase()).filter((plan) => plan.what === what)
+  /** Сделанный план — из блока «Сделано» в форму. */
+  const openDone = async (what) => {
+    await unfold('Сделано')
+    await act(`[...document.querySelectorAll('.fold .car, .plans .car:not(.plan__open)')].find((el) => el.textContent.includes(${JSON.stringify(what)}))?.click()`)
+    await sleep(500)
+  }
+  /** Форма на телефоне: кнопки и поля от 44 px, целиком, без прокрутки вбок. */
+  const fits = async (what) => {
+    for (const width of [320, 360, 390, 768, 1280]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: width < 768 })
+      await sleep(300)
+      const wrong = await run(`(() =>
+        [...document.querySelectorAll('.plans button, .plans input, .plans p')].filter((el) => {
+          if (el.offsetParent === null) return false
+          const box = el.getBoundingClientRect()
+          return (el.tagName !== 'P' && box.height < 44) || box.left < 0 || box.right > innerWidth || (el.tagName !== 'INPUT' && el.scrollWidth > el.clientWidth)
+        }).map((el) => el.name || el.textContent.trim())
+          .concat(document.documentElement.scrollWidth > document.documentElement.clientWidth ? ['прокрутка вбок'] : []).join(', ')
+      )()`)
+      check(`${what} на ширине ${width}: от 44 px, целиком, без прокрутки вбок`, wrong === '', String(wrong))
+    }
+    await send('Emulation.clearDeviceMetricsOverride')
+    await sleep(300)
+  }
+
+  await go('/plans')
+  await waitFor(READY, '«Планы» перед «Без траты»')
+  await addPlan({ what: 'проверить давление', odometer: '120.000' })
+  check('ориентир «120.000» — 120 000 км', (await named('проверить давление'))[0]?.odometer === 120000, JSON.stringify(await named('проверить давление')))
+  const logBefore = (await entriesInBase()).length
+  await donePlan('проверить давление')
+  check('над записью — «Без траты» с датой «Сделано», сегодня', (await value('done-date')) === today && has(await screen(), 'Без траты'), await value('done-date'))
+  check(
+    'подсказка: вид записи можно сменить',
+    has(await screen(), '«проверить давление» — запись в журнал: впишите сумму. Не ремонт — выберите «Прочее»'),
+    flat(line(await screen(), 'запись в журнал')),
+  )
+  await fits('«Сделано» с «Без траты»')
+  await act(`set(field('done-date'), '')`)
+  await sleep(200)
+  await tap('Без траты', 400)
+  const noDay = has(await screen(), 'Укажите дату, когда сделали')
+  await act(`set(field('done-date'), ${JSON.stringify(await dayInPage(1))})`)
+  await sleep(200)
+  await tap('Без траты', 400)
+  check(
+    'дата «Без траты» пустая или из будущего — ошибка словами, план не сделан',
+    noDay && has(await screen(), 'Дата ещё не наступила') && (await named('проверить давление'))[0]?.doneDate === undefined,
+    flat(line(await screen(), 'Дата ещё')),
+  )
+  await act(`set(field('done-date'), ${JSON.stringify(today)})`)
+  await sleep(200)
+  await tap('Без траты', 800)
+  const free = (await named('проверить давление'))[0]
+  check(
+    '«Без траты» — план сделан без ссылки на запись, записей в журнале не прибавилось',
+    free?.doneDate === today && free?.entryId === undefined && (await entriesInBase()).length === logBefore && !(await order()).includes('проверить давление'),
+    `${JSON.stringify(free)}; записей ${logBefore} → ${(await entriesInBase()).length}`,
+  )
+  await unfold('Сделано')
+  check('в «Сделано» — «без траты»', has(await plain(), `сделано ${shown(today)} · без траты`), flat(line(await plain(), 'без траты')))
+
+  await openDone('проверить давление')
+  await fits('форма сделанного плана')
+  await tap('Вернуть в планы', 300)
+  const freeQuestion = await screen()
+  check(
+    '«Вернуть в планы» спрашивает; записи нет — о ней ни слова',
+    has(freeQuestion, 'Вернуть «проверить давление» в планы?') && !has(freeQuestion, 'Запись в журнале останется') && !has(freeQuestion, 'Следующий план'),
+    flat(line(freeQuestion, 'Вернуть «')),
+  )
+  await tap('Вернуть в планы', 800)
+  const back = await named('проверить давление')
+  check(
+    '«Вернуть в планы» — план снова в списке, ориентир прежний',
+    back.length === 1 && back[0].doneDate === undefined && back[0].odometer === 120000 && (await order()).includes('проверить давление'),
+    `${JSON.stringify(back)}; ${await order()}`,
+  )
+
+  // Регулярный: «Без траты» заводит следующий, возврат его убирает.
+  await openPlan('проверить давление')
+  await tap('Регулярно', 200)
+  await act(`set(field('plan-every'), '6')`)
+  await sleep(200)
+  await tap('Сохранить', 800)
+  await donePlan('проверить давление')
+  await tap('Без траты', 800)
+  const twins = await named('проверить давление')
+  check(
+    '«Без траты» у регулярного — следующий, со сроком от этого дня',
+    twins.length === 2 && twins.find((plan) => plan.doneDate === undefined)?.date === plusMonths(today, 6),
+    JSON.stringify(twins),
+  )
+  await openDone('проверить давление')
+  await tap('Вернуть в планы', 300)
+  check(
+    'в вопросе — что следующий удалится вместе',
+    has(await screen(), `Следующий план, срок ${shown(plusMonths(today, 6))} · каждые 6 мес., удалится`),
+    flat(line(await screen(), 'Следующий план')),
+  )
+  await fits('вопрос «Вернуть в планы»')
+  await tap('Вернуть в планы', 800)
+  const single = await named('проверить давление')
+  check(
+    'регулярный вернулся — план один, лишнего следующего нет',
+    single.length === 1 && single[0].id === twins.find((plan) => plan.doneDate !== undefined)?.id && single[0].doneDate === undefined && single[0].everyMonths === 6,
+    JSON.stringify(single),
+  )
+  await openPlan('проверить давление')
+  check('у несделанного плана кнопки «Вернуть в планы» нет', !has(await screen(), 'Вернуть в планы'))
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+
+  // Вид записи: страховка — «Прочее», «что» из плана сохраняется.
+  await addPlan({ what: 'продлить ОСАГО' })
+  await donePlan('продлить ОСАГО')
+  await tap('Прочее', 300)
+  await act(`set(field('amount'), '9000')`)
+  await sleep(200)
+  await tap('Сохранить', 1000)
+  const insured = (await named('продлить ОСАГО'))[0]
+  const policy = insured?.entryId ? await entryInBase(insured.entryId) : null
+  check(
+    '«Сделано» с видом «Прочее» — план сделан, запись вида «Прочее» с текстом плана',
+    insured?.doneDate === today && policy?.kind === 'other' && policy?.what === 'продлить ОСАГО' && policy?.amount === 9000,
+    `${JSON.stringify(insured)}; ${JSON.stringify(policy)}`,
+  )
+  await openDone('продлить ОСАГО')
+  await tap('Вернуть в планы', 300)
+  check('запись есть — в вопросе сказано, что она останется', has(await screen(), 'Запись в журнале останется — не нужна, удалите её там'), flat(line(await screen(), 'Запись в журнале')))
+  await tap('Вернуть в планы', 800)
+  check(
+    'план вернулся, запись журнала осталась',
+    (await named('продлить ОСАГО'))[0]?.doneDate === undefined && (await entriesInBase()).some((entry) => entry.id === insured?.entryId),
+    JSON.stringify(await named('продлить ОСАГО')),
+  )
+
+  // За собой: план и запись — дальше сценарий ждёт в журнале одну запись.
+  await openPlan('продлить ОСАГО')
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+  await act(`[...document.querySelectorAll('.fold__btn[aria-expanded="true"]')].find((el) => el.textContent.trim() === 'Сделано')?.click()`)
+  await sleep(300)
+  await go('/')
+  await waitFor(HOME_READY, 'журнал после «Прочего»')
+  await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('продлить ОСАГО'))?.click()`)
+  await sleep(500)
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+  check('в журнале снова одна запись', has(await screen(), '1 запись') && !has(await screen(), 'ОСАГО'), flat(line(await screen(), 'запис')))
 }
 
 /**
@@ -2366,6 +2529,17 @@ async function doubleTapScenario() {
   await press(submitOf('amount'))
   const added = { plans: (await count('plans')) - before.plans, entries: (await count('entries')) - before.entries }
   check('сбой «Сделано» и повтор — запись одна, следующий план один', added.plans === 1 && added.entries === 1, JSON.stringify(added))
+
+  // «Без траты» и «Вернуть в планы» (#57): следующий заводится и убирается один.
+  await donePlan()
+  const entriesFree = await count('entries')
+  await once('«Без траты» у регулярного — следующий план один', 'plans', button('Без траты'))
+  check('«Без траты» — записей журнала не прибавилось', (await count('entries')) === entriesFree)
+  await unfold('Сделано')
+  await act(`[...document.querySelectorAll('.plans .car')].find((el) => el.textContent.includes('без траты')).click()`)
+  await sleep(500)
+  await tap('Вернуть в планы', 300)
+  await once('«Вернуть в планы» — следующий убран один', 'plans', button('Вернуть в планы'), -1)
 
   // ─ Запись журнала.
   await go('/')

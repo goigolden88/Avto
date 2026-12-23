@@ -1,13 +1,14 @@
 /**
  * Планы ремонта и ТО по машине (Р-28): форма плана, пришёл ли срок,
  * порядок списка, ориентир по пробегу рядом с последним пробегом журнала
- * и «Сделано» — запись «Ремонт» из плана.
+ * и «Сделано» — записью журнала или без траты, — и обратный ход, «Вернуть в
+ * планы» (Р-34).
  *
  * Срок — дата, «с… по…», регулярный или без срока. Пришёл, когда дата (у
  * «с… по…» — «с») не позже сегодня: в сам день — «пора», после даты (у
  * «с… по…» — после «по») — «просрочено». Регулярный (Р-29) — срок датой с
- * повтором каждые N месяцев: «Сделано» заводит следующий план от дня записи
- * «Ремонт». Ориентир по пробегу справочный: на срок не влияет (Р-11).
+ * повтором каждые N месяцев: «Сделано» заводит следующий план от своего
+ * дня. Ориентир по пробегу справочный: на срок не влияет (Р-11).
  * Напоминаний нет — о сроке говорят «Планы» и строка на «Главной», когда
  * приложение открыто.
  *
@@ -17,9 +18,9 @@
 import type { Car, Entry, Plan } from '../../app/model.ts'
 import { addMonths, formatDateLoose, isDateStr, lastDayOf, monthOf, type DateStr } from '../../shared/core/dates.ts'
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
-import { newDraft, withKind, type EntryDraft } from '../log/entries.ts'
+import { KIND_LABELS, newDraft, withKind, type EntryDraft } from '../log/entries.ts'
 import { formatNumber, numberInput, parseNumber } from '../log/numbers.ts'
-import { lastTaken, readingDay } from '../log/odometer.ts'
+import { lastTaken, parseOdometer, readingDay } from '../log/odometer.ts'
 
 // ─── Форма ─────────────────────────────────────────────────────────────────
 
@@ -133,8 +134,9 @@ export function buildPlan(draft: PlanDraft, base: Plan | undefined, id: string, 
     else if (!isEvery(every)) errors.push(EVERY_WRONG)
   }
 
-  // Знака минус разбор числа не принимает: «-5» — тоже «не число».
-  const odometer = parseNumber(draft.odometer)
+  // Тем же разбором, что пробег записи (Р-33): «120.000» — 120 000 км. Знака
+  // минус он не принимает: «-5» — тоже «не число».
+  const odometer = parseOdometer(draft.odometer)
   if (odometer !== undefined && Number.isNaN(odometer)) errors.push('Ориентир по пробегу — не число')
 
   if (errors.length > 0) return { ok: false, errors }
@@ -241,9 +243,11 @@ export function termText(plan: Plan): string {
   return every === undefined ? term : `${term} · каждые ${every} мес.`
 }
 
-/** «сделано 12.10.2026» — в блоке «Сделано». */
+/** «сделано 12.10.2026», без записи журнала — «… · без траты»; в блоке «Сделано». */
 export function doneText(plan: Plan): string {
-  return plan.doneDate === undefined ? '' : `сделано ${formatDateLoose(plan.doneDate)}`
+  if (plan.doneDate === undefined) return ''
+  const done = `сделано ${formatDateLoose(plan.doneDate)}`
+  return plan.entryId === undefined ? `${done} · без траты` : done
 }
 
 // ─── Машина и пробег ───────────────────────────────────────────────────────
@@ -304,9 +308,36 @@ export function doneDraft(plan: Plan, carFuel: string | undefined, day: DateStr)
   return { ...draft, what: plan.what, note: plan.note ?? '' }
 }
 
-/** План, сделанный записью `entry`: день — дата записи, ссылка — её id. */
-export function markDone(plan: Plan, entry: Entry, at: string): Plan {
-  return { ...plan, updatedAt: at, doneDate: entry.date, entryId: entry.id }
+/**
+ * Чем закрыт план: день и запись журнала. Записи нет — сделано без траты
+ * (Р-34): сам или по гарантии. Запись журнала (`Entry`) подходит как есть.
+ */
+export type DoneBy = { date: DateStr; id?: string }
+
+/** Подсказка над «Сделано»: что будет с планом и как сменить вид записи. */
+export function doneHint(plan: Plan): string {
+  return (
+    `«${plan.what}» — запись в журнал: впишите сумму. Не ремонт — выберите «${KIND_LABELS.other}»: «что» сохранится. ` +
+    'Закроете без сохранения — план останется.'
+  )
+}
+
+export const DONE_DAY_MISSING = 'Укажите дату, когда сделали'
+
+export const DONE_DAY_FUTURE = 'Дата ещё не наступила: «Сделано» — сегодня или раньше'
+
+/** Что не так с днём «Без траты»; `day` — сегодня. Годится — пусто. */
+export function doneDayError(date: string, day: DateStr): string {
+  if (!isDateStr(date)) return DONE_DAY_MISSING
+  return date > day ? DONE_DAY_FUTURE : ''
+}
+
+/** План, сделанный `by`: день — его дата, ссылка — id записи; без траты ссылки нет. */
+export function markDone(plan: Plan, by: DoneBy, at: string): Plan {
+  const { entryId: _entryId, ...rest } = plan
+  const done: Plan = { ...rest, updatedAt: at, doneDate: by.date }
+  if (by.id !== undefined) done.entryId = by.id
+  return done
 }
 
 /**
@@ -320,30 +351,92 @@ export function addMonthsToDay(day: DateStr, months: number): DateStr {
 }
 
 /**
- * Следующий регулярный план после «Сделано» записью `entry` (Р-29): та же
- * машина, «что сделать», заметка и повтор; срок — дата записи плюс повтор,
- * отсчёт от дня работы, а не от прежнего срока. Ориентир по пробегу не
- * переносится — в новом плане он устарел бы. Повтора нет — null.
+ * Следующий регулярный план после «Сделано» (Р-29): та же машина, «что
+ * сделать», заметка и повтор; срок — день «Сделано» плюс повтор, отсчёт от
+ * дня работы, а не от прежнего срока. Ориентир по пробегу не переносится —
+ * в новом плане он устарел бы. Повтора нет — null.
  */
-export function nextPlan(plan: Plan, entry: Entry, id: string, at: string): Plan | null {
+export function nextPlan(plan: Plan, by: DoneBy, id: string, at: string): Plan | null {
   const every = everyOf(plan)
-  if (every === undefined || !isDateStr(entry.date)) return null
-  const next: Plan = { id, updatedAt: at, carId: plan.carId, what: plan.what, date: addMonthsToDay(entry.date, every), everyMonths: every }
+  if (every === undefined || !isDateStr(by.date)) return null
+  const next: Plan = { id, updatedAt: at, carId: plan.carId, what: plan.what, date: addMonthsToDay(by.date, every), everyMonths: every }
   if (plan.note !== undefined) next.note = plan.note
   return next
 }
 
 /**
  * Что записать после «Сделано»: план — сделанным, у регулярного — и
- * следующий. `current` — план, каким он лежит в базе к моменту сохранения
- * записи: уже сделанный (приехал с другого устройства) или удалённый
- * второго следующего не заводит.
+ * следующий. `current` — план, каким он лежит в базе к моменту сохранения:
+ * уже сделанный (приехал с другого устройства) или удалённый второго
+ * следующего не заводит. Без траты такой план не меняется вовсе: иначе
+ * пропала бы ссылка на запись, которой его сделали там.
  */
-export function completePlan(current: Plan, entry: Entry, nextId: string, at: string): Plan[] {
-  const done = markDone(current, entry, at)
-  if (current.doneDate !== undefined || current.deleted) return [done]
-  const next = nextPlan(current, entry, nextId, at)
+export function completePlan(current: Plan, by: DoneBy, nextId: string, at: string): Plan[] {
+  if (current.doneDate !== undefined || current.deleted) return by.id === undefined ? [] : [markDone(current, by, at)]
+  const done = markDone(current, by, at)
+  const next = nextPlan(current, by, nextId, at)
   return next ? [done, next] : [done]
+}
+
+// ─── «Вернуть в планы» ─────────────────────────────────────────────────────
+
+/**
+ * Что стало со следующим планом, которого завело «Сделано»: `untouched` —
+ * лежит, каким заведён; `changed` — его меняли или уже сделали; `none` —
+ * его нет: план не регулярный или следующий удалён.
+ */
+export type NextAfterDone = { state: 'untouched'; plan: Plan } | { state: 'changed' | 'none' }
+
+/**
+ * Следующий план сделанного `done`. Ссылки между ними в базе нет, поэтому
+ * нетронутый узнаётся по полям: всё ровно такое, каким его завело «Сделано».
+ * Таких несколько (два устройства сделали план одновременно) — один, заведённый
+ * первым. Изменённый — заведённый позже `done` план, у которого совпало два из
+ * трёх: машина, «что сделать», срок с повтором.
+ */
+export function nextAfterDone(done: Plan, plans: readonly Plan[]): NextAfterDone {
+  const made = done.doneDate === undefined ? null : nextPlan(done, { date: done.doneDate }, '', '')
+  if (!made) return { state: 'none' }
+  const others = plans.filter((each) => !each.deleted && each.id !== done.id).sort(byId)
+  /** Что совпало из трёх: машина, «что сделать», срок с повтором. */
+  const same = (each: Plan) =>
+    [each.carId === made.carId, each.what === made.what, each.date === made.date && everyOf(each) === made.everyMonths].filter(Boolean).length
+  const untouched = others.find(
+    (each) => same(each) === 3 && (each.note ?? '') === (made.note ?? '') && each.odometer === undefined && each.doneDate === undefined,
+  )
+  if (untouched) return { state: 'untouched', plan: untouched }
+  return { state: others.some((each) => each.id > done.id && same(each) >= 2) ? 'changed' : 'none' }
+}
+
+/**
+ * Что записать по «Вернуть в планы» (Р-34): план снова несделанный, остальное
+ * прежнее; нетронутый следующий — с меткой удаления, одной пачкой. `current`
+ * и `plans` — из базы: план, который уже вернули или удалили на другом
+ * устройстве, не меняется.
+ */
+export function reopenPlan(current: Plan | undefined, plans: readonly Plan[], at: string): Plan[] {
+  if (!current || current.deleted || current.doneDate === undefined) return []
+  const { doneDate: _doneDate, entryId: _entryId, ...rest } = current
+  const open: Plan = { ...rest, updatedAt: at }
+  const next = nextAfterDone(current, plans)
+  return next.state === 'untouched' ? [open, { ...next.plan, updatedAt: at, deleted: true }] : [open]
+}
+
+export const ENTRY_STAYS = 'Запись в журнале останется — не нужна, удалите её там.'
+
+export const NEXT_STAYS = 'Следующий план останется: вы его меняли.'
+
+/**
+ * Вопрос перед «Вернуть в планы» — по строке на то, что ещё случится: запись
+ * журнала останется (если она есть), следующий план удалится или останется.
+ */
+export function reopenQuestion(done: Plan, plans: readonly Plan[], entries: readonly Entry[]): string[] {
+  const lines = [`Вернуть «${done.what}» в планы?`]
+  if (done.entryId !== undefined && entries.some((entry) => entry.id === done.entryId && !entry.deleted)) lines.push(ENTRY_STAYS)
+  const next = nextAfterDone(done, plans)
+  if (next.state === 'untouched') lines.push(`Следующий план, ${termText(next.plan)}, удалится: его завело «Сделано».`)
+  if (next.state === 'changed') lines.push(NEXT_STAYS)
+  return lines
 }
 
 /** Подсказка пустых «Планов»: что сюда писать. */
@@ -351,4 +444,5 @@ export const EMPTY_HINT =
   'Сюда — что по машине предстоит: ремонт, ТО, совет мастера, «сделать в ближайшее время». ' +
   `Срок — дата, «с… по…», «${TERM_LABELS.every}» — каждые сколько-то месяцев (от ${EVERY_MIN} до ${EVERY_MAX}) — или без срока; ` +
   'когда он придёт, «Главная» скажет об этом строкой. ' +
-  'Сделали — «Сделано», и план станет записью «Ремонт» в журнале; у регулярного рядом сам появится следующий.'
+  'Сделали — «Сделано»: план станет записью в журнале, а «Без траты» закроет его без записи; ' +
+  'у регулярного рядом сам появится следующий.'

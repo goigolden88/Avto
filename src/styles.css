@@ -333,6 +333,11 @@
   margin-bottom: 16px;
 }
 
+/* «Без траты» — над записью из «Сделано». */
+.plans__free {
+  margin-bottom: 16px;
+}
+
 .plans__done-note {
   margin: 0 0 12px;
   font-size: 14px;

@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { Car, Entry, Plan } from '../../app/model.ts'
-import { buildEntry } from '../log/entries.ts'
+import { buildEntry, withKind } from '../log/entries.ts'
 import {
   addMonthsToDay,
   buildPlan,
   carLabel,
   completePlan,
+  DONE_DAY_FUTURE,
+  DONE_DAY_MISSING,
+  doneDayError,
   doneDraft,
+  doneHint,
+  doneText,
   dueCount,
   dueLineText,
   EMPTY_HINT,
+  ENTRY_STAYS,
   EVERY_MISSING,
   EVERY_WRONG,
   everyOf,
@@ -18,11 +24,14 @@ import {
   listPlans,
   markDone,
   newPlanDraft,
+  NEXT_STAYS,
   nextPlan,
   odometerText,
   planCarOptions,
   planDraftOf,
   planState,
+  reopenPlan,
+  reopenQuestion,
   TERM_LABELS,
   TERMS,
   termOf,
@@ -92,6 +101,14 @@ describe('форма плана', () => {
     expect(result.ok && result.plan.odometer).toBe(120_000)
     expect(buildPlan(draft({ odometer: 'скоро' }), undefined, 'p-1', at)).toEqual({ ok: false, errors: ['Ориентир по пробегу — не число'] })
     expect(buildPlan(draft({ odometer: '-5' }), undefined, 'p-1', at).ok).toBe(false)
+  })
+
+  it('ориентир — тем же разбором, что пробег записи: «120.000» — 120 000 км (Р-33)', () => {
+    for (const odometer of ['120.000', '120,000']) {
+      const result = buildPlan(draft({ odometer }), undefined, 'p-1', at)
+      expect(result.ok && result.plan.odometer, odometer).toBe(120_000)
+    }
+    expect(buildPlan(draft({ odometer: '120.0005' }), undefined, 'p-1', at).ok).toBe(false)
   })
 
   it('правка: id и «сделано» прежние, стёртое поле уходит', () => {
@@ -172,6 +189,7 @@ describe('регулярный срок', () => {
   it('подсказка пустых «Планов» называет регулярный срок', () => {
     expect(EMPTY_HINT).toContain('«Регулярно»')
     expect(EMPTY_HINT).toContain('от 1 до 120')
+    expect(EMPTY_HINT).toContain('«Без траты»')
   })
 })
 
@@ -402,5 +420,143 @@ describe('«Сделано»', () => {
     it('испорченный повтор — следующего нет', () => {
       expect(completePlan({ ...regular, everyMonths: 0.5 }, repair, 'p-2', at)).toHaveLength(1)
     })
+  })
+
+  it('подсказка: текст плана, сумма и как сменить вид', () => {
+    expect(doneHint(plan('p', { what: 'продлить ОСАГО' }))).toBe(
+      '«продлить ОСАГО» — запись в журнал: впишите сумму. Не ремонт — выберите «Прочее»: «что» сохранится. ' +
+        'Закроете без сохранения — план останется.',
+    )
+  })
+
+  it('вид «Прочее» — текст плана остаётся в записи', () => {
+    const other = withKind({ ...doneDraft(source, '95', day), amount: '7000' }, 'other', '95')
+    const saved = buildEntry(other, undefined, 'e-1', at)
+    expect(saved.ok && saved.entry).toMatchObject({ kind: 'other', amount: 7000, what: 'заменить ремень ГРМ' })
+  })
+})
+
+describe('«Без траты» (Р-34)', () => {
+  const later = '2026-10-18T12:00:00.000Z'
+
+  it('обычный план — день без ссылки на запись, следующего нет', () => {
+    const source = plan('p-1', { what: 'проверить давление', date: '2026-10-01', note: 'все колёса' })
+    const saved = completePlan(source, { date: '2026-10-12' }, 'p-2', later)
+    expect(saved).toEqual([{ ...source, updatedAt: later, doneDate: '2026-10-12' }])
+    expect(saved[0]).not.toHaveProperty('entryId')
+    expect(listPlans(saved, day).done).toEqual(saved)
+  })
+
+  it('в «Сделано» — «без траты»; с записью — только дата', () => {
+    expect(doneText(plan('p', { doneDate: '2026-10-12' }))).toBe('сделано 12.10.2026 · без траты')
+    expect(doneText(plan('p', { doneDate: '2026-10-12', entryId: 'e-1' }))).toBe('сделано 12.10.2026')
+    expect(doneText(plan('p'))).toBe('')
+  })
+
+  it('регулярный — следующий от этого дня; 31-е число — последний день месяца', () => {
+    const regular = plan('p-1', { date: '2026-08-01', everyMonths: 6, note: 'манометр', odometer: 120_000 })
+    expect(completePlan(regular, { date: '2026-10-12' }, 'p-2', later)).toEqual([
+      { ...regular, updatedAt: later, doneDate: '2026-10-12' },
+      { id: 'p-2', updatedAt: later, carId: 'car-1', what: 'заменить колодки', note: 'манометр', date: '2027-04-12', everyMonths: 6 },
+    ])
+    expect(completePlan(regular, { date: '2026-08-31' }, 'p-2', later)[1]?.date).toBe('2027-02-28')
+  })
+
+  it('уже сделанный на другом устройстве или удалённый — ничего не меняется: ссылка на запись цела', () => {
+    const regular = plan('p-1', { date: '2026-10-01', everyMonths: 6 })
+    expect(completePlan({ ...regular, doneDate: '2026-10-10', entryId: 'e-0' }, { date: day }, 'p-2', later)).toEqual([])
+    expect(completePlan({ ...regular, deleted: true }, { date: day }, 'p-2', later)).toEqual([])
+  })
+
+  it('день пустой или из будущего — ошибка словами; сегодня и раньше — годится', () => {
+    expect(doneDayError('', day)).toBe(DONE_DAY_MISSING)
+    expect(doneDayError('2026-02-31', day)).toBe(DONE_DAY_MISSING)
+    expect(doneDayError('2026-10-19', day)).toBe(DONE_DAY_FUTURE)
+    expect(doneDayError(day, day)).toBe('')
+    expect(doneDayError('2025-01-01', day)).toBe('')
+  })
+})
+
+describe('«Вернуть в планы» (Р-34)', () => {
+  const later = '2026-10-19T12:00:00.000Z'
+  const repair = entry('e-1', { kind: 'repair', date: '2026-10-12' })
+  const regular = plan('p-1', { date: '2026-10-01', everyMonths: 6, note: 'масло 5W-40', odometer: 120_000 })
+  /** Регулярный план после «Сделано» и заведённый им следующий. */
+  const pair = () => {
+    const [done, next] = completePlan(regular, repair, 'p-2', at)
+    if (!done || !next) throw new Error('следующий не завёлся')
+    return { done, next }
+  }
+
+  it('обычный — снова несделанный, остальное прежнее; запись осталась — сказано', () => {
+    const source = plan('p-1', { date: '2026-10-01', until: '2026-10-05', note: 'совет мастера', odometer: 90_000 })
+    const done = markDone(source, repair, at)
+    expect(reopenPlan(done, [done], later)).toEqual([{ ...source, updatedAt: later }])
+    expect(reopenQuestion(done, [done], [repair])).toEqual(['Вернуть «заменить колодки» в планы?', ENTRY_STAYS])
+  })
+
+  it('записи нет — удалена или сделано без траты — фразы о ней нет', () => {
+    const done = markDone(plan('p-1'), repair, at)
+    expect(reopenQuestion(done, [done], [])).toHaveLength(1)
+    expect(reopenQuestion(done, [done], [{ ...repair, deleted: true }])).toHaveLength(1)
+    const free = markDone(plan('p-1'), { date: day }, at)
+    expect(reopenQuestion(free, [free], [repair])).toHaveLength(1)
+    expect(reopenPlan(free, [free], later)).toEqual([plan('p-1', { updatedAt: later })])
+  })
+
+  it('регулярный, следующий не тронут — удаляется меткой, вместе; сказано в вопросе', () => {
+    const { done, next } = pair()
+    expect(reopenPlan(done, [done, next], later)).toEqual([
+      { ...regular, updatedAt: later },
+      { ...next, updatedAt: later, deleted: true },
+    ])
+    expect(reopenQuestion(done, [done, next], [])).toEqual([
+      'Вернуть «заменить колодки» в планы?',
+      'Следующий план, срок 12.04.2027 · каждые 6 мес., удалится: его завело «Сделано».',
+    ])
+  })
+
+  it('таких следующих два — удаляется один', () => {
+    const { done, next } = pair()
+    const saved = reopenPlan(done, [done, { ...next, id: 'p-3' }, next], later)
+    expect(saved.map((each) => [each.id, each.deleted ?? false])).toEqual([
+      ['p-1', false],
+      ['p-2', true],
+    ])
+  })
+
+  it('следующий тронут или уже сделан — остаётся, и об этом сказано', () => {
+    const { done, next } = pair()
+    const { note: _note, ...noteless } = next
+    const touched: Plan[] = [
+      { ...next, date: '2027-05-01' },
+      { ...next, what: 'заменить масло и фильтр' },
+      { ...next, carId: 'car-2' },
+      { ...next, everyMonths: 12 },
+      { ...next, note: 'другое масло' },
+      noteless,
+      { ...next, odometer: 130_000 },
+      { ...next, doneDate: '2027-04-10' },
+    ]
+    for (const each of touched) {
+      expect(reopenPlan(done, [done, each], later), JSON.stringify(each)).toEqual([{ ...regular, updatedAt: later }])
+      expect(reopenQuestion(done, [done, each], []), JSON.stringify(each)).toEqual(['Вернуть «заменить колодки» в планы?', NEXT_STAYS])
+    }
+  })
+
+  it('следующий удалён — о нём ни слова; прошлый план того же дела и чужой план — не следующий', () => {
+    const { done, next } = pair()
+    const before = plan('p-0', { date: '2026-04-01', everyMonths: 6, doneDate: '2026-04-01' })
+    const stranger = plan('p-9', { what: 'ТО-4', date: '2027-01-01' })
+    const plans = [before, done, { ...next, deleted: true }, stranger]
+    expect(reopenPlan(done, plans, later)).toEqual([{ ...regular, updatedAt: later }])
+    expect(reopenQuestion(done, plans, [])).toEqual(['Вернуть «заменить колодки» в планы?'])
+  })
+
+  it('уже вернули, удалили или не нашли — писать нечего, следующий цел', () => {
+    const { done, next } = pair()
+    expect(reopenPlan(regular, [regular, next], later)).toEqual([])
+    expect(reopenPlan({ ...done, deleted: true }, [next], later)).toEqual([])
+    expect(reopenPlan(undefined, [next], later)).toEqual([])
   })
 })

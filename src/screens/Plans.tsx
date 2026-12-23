@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../app/core.ts'
-import type { Car, Plan } from '../app/model.ts'
+import type { Car, Entry, Plan } from '../app/model.ts'
 import { activeCars, defaultCarId } from '../modules/log/cars.ts'
 import type { EntryDraft } from '../modules/log/entries.ts'
 import {
   buildPlan,
   carLabel,
   completePlan,
+  doneDayError,
   doneDraft,
+  doneHint,
   doneText,
   dueCount,
   dueLineText,
@@ -20,10 +22,13 @@ import {
   planCarOptions,
   planDraftOf,
   planState,
+  reopenPlan,
+  reopenQuestion,
   STATE_LABELS,
   TERM_LABELS,
   TERMS,
   termText,
+  type DoneBy,
   type PlanDraft,
 } from '../modules/plans/plans.ts'
 import { nowIso, today } from '../shared/core/dates.ts'
@@ -51,10 +56,11 @@ type Mode =
  * внизу — без срока. У ориентира по пробегу — последний пробег машины из
  * журнала.
  *
- * «Сделано» открывает новую запись «Ремонт» с текстом и заметкой плана;
- * сохранена — план уходит в свёрнутый блок «Сделано» с датой, у регулярного
- * рядом заводится следующий; закрыта без сохранения — план как был. Машина
- * нового плана — как в журнале (Р-21).
+ * «Сделано» открывает новую запись «Ремонт» с текстом и заметкой плана (вид
+ * можно сменить), над ней — «Без траты» (Р-34): план закрывается датой, без
+ * записи. Сохранено — план уходит в свёрнутый блок «Сделано» с датой, у
+ * регулярного рядом заводится следующий; закрыто без сохранения — план как
+ * был. Машина нового плана — как в журнале (Р-21).
  */
 export function Plans() {
   const log = useLog()
@@ -71,21 +77,23 @@ export function Plans() {
   let body = null
   if (log.data && main.known && plans) {
     if (mode?.kind === 'plan') {
-      body = <PlanForm mode={mode} plans={plans} cars={log.data.cars} onChange={setMode} onDone={() => setMode(null)} />
+      const { cars, entries } = log.data
+      body = <PlanForm mode={mode} plans={plans} cars={cars} entries={entries} onChange={setMode} onDone={() => setMode(null)} />
     } else if (mode?.kind === 'done') {
       const { plan, nextId } = mode
+      // План — из базы, а не с экрана: его могли поправить или уже сделать на другом устройстве.
+      const complete = async (by: DoneBy) =>
+        db.putMany('plans', completePlan((await db.get('plans', plan.id)) ?? plan, by, nextId, nowIso()))
       body = (
         <>
-          <p className="muted plans__done-note">
-            «{plan.what}» — запись «Ремонт» в журнал: впишите сумму. Закроете без сохранения — план останется.
-          </p>
+          <WithoutEntry onSave={(date) => complete({ date })} onDone={() => setMode(null)} />
+          <p className="muted plans__done-note">{doneHint(plan)}</p>
           <EntryForm
             initial={mode.draft}
             cars={log.data.cars}
             entries={log.data.entries}
             currency={log.data.currency}
-            // План — из базы, а не с экрана: его могли поправить или уже сделать на другом устройстве.
-            onSaved={async (entry) => db.putMany('plans', completePlan((await db.get('plans', plan.id)) ?? plan, entry, nextId, nowIso()))}
+            onSaved={complete}
             onDone={() => setMode(null)}
           />
         </>
@@ -222,6 +230,51 @@ function Overview({
   )
 }
 
+/**
+ * «Без траты» (Р-34) — над формой записи: сделал сам или по гарантии, суммы
+ * нет. План закрывается днём из поля, записи в журнале не появляется.
+ */
+function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<unknown>; onDone: () => void }) {
+  const [date, setDate] = useState(today)
+  const [error, setError] = useState('')
+  const { busy, once } = useOnce()
+
+  async function save() {
+    const wrong = doneDayError(date, today())
+    setError(wrong)
+    if (wrong) return
+    try {
+      await once(async () => {
+        await onSave(date)
+        onDone()
+      })
+    } catch (failure) {
+      setError(notSaved(failure))
+    }
+  }
+
+  return (
+    <form
+      className="form plans__free"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      <label className="field">
+        <span>Сделано</span>
+        <input type="date" name="done-date" value={date} onChange={(event) => setDate(event.target.value)} />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="form__actions row--wrap">
+        <button type="submit" className="btn" disabled={busy}>
+          Без траты
+        </button>
+      </div>
+    </form>
+  )
+}
+
 /** Строка на «Главной»: срок пришёл — сколько таких планов, со ссылкой. Нет таких — ничего. */
 export function PlansLine() {
   const { plans } = usePlans()
@@ -250,23 +303,27 @@ function Errors({ list }: { list: readonly string[] }) {
 /**
  * Форма плана — нового и правки: машина, что сделать, срок одной из четырёх
  * кнопок, ориентир по пробегу и заметка. Срок с датой без неё — подставлено
- * сегодня. Удаление — после вопроса.
+ * сегодня. Удаление — после вопроса; у сделанного — и «Вернуть в планы»
+ * (Р-34), тоже после вопроса.
  */
 function PlanForm({
   mode,
   plans,
   cars,
+  entries,
   onChange,
   onDone,
 }: {
   mode: { kind: 'plan'; id: string | null; draft: PlanDraft }
   plans: readonly Plan[]
   cars: readonly Car[]
+  /** Журнал — для вопроса «Вернуть в планы»: есть ли ещё запись, которой сделано. */
+  entries: readonly Entry[]
   onChange: (mode: Mode) => void
   onDone: () => void
 }) {
   const [tried, setTried] = useState(false)
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<'delete' | 'reopen' | null>(null)
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
@@ -284,6 +341,12 @@ function PlanForm({
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  // Планы — из базы, а не с экрана: вернуть или поправить их могли и на другом устройстве.
+  const reopen = async (id: string) => {
+    const all = await db.getAll('plans')
+    return db.putMany('plans', reopenPlan(all.find((plan) => plan.id === id), all, nowIso()))
   }
 
   const set = (next: Partial<PlanDraft>) => onChange({ ...mode, draft: { ...draft, ...next } })
@@ -384,7 +447,21 @@ function PlanForm({
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
 
-      {asking && base ? (
+      {asking === 'reopen' && base?.doneDate !== undefined ? (
+        <div className="panel confirm">
+          {reopenQuestion(base, plans, entries).map((each) => (
+            <p key={each}>{each}</p>
+          ))}
+          <div className="row row--wrap">
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void run(() => reopen(base.id))}>
+              Вернуть в планы
+            </button>
+            <button type="button" className="btn" onClick={() => setAsking(null)}>
+              Отмена
+            </button>
+          </div>
+        </div>
+      ) : asking === 'delete' && base ? (
         <div className="panel confirm">
           <p>Удалить план «{base.what}»? Это не отменить.</p>
           <div className="row">
@@ -396,7 +473,7 @@ function PlanForm({
             >
               Удалить
             </button>
-            <button type="button" className="btn" onClick={() => setAsking(false)}>
+            <button type="button" className="btn" onClick={() => setAsking(null)}>
               Отмена
             </button>
           </div>
@@ -404,8 +481,13 @@ function PlanForm({
       ) : (
         <div className="form__actions row--wrap">
           {base && (
-            <button type="button" className="btn btn--danger" onClick={() => setAsking(true)}>
+            <button type="button" className="btn btn--danger" onClick={() => setAsking('delete')}>
               Удалить
+            </button>
+          )}
+          {base?.doneDate !== undefined && (
+            <button type="button" className="btn" onClick={() => setAsking('reopen')}>
+              Вернуть в планы
             </button>
           )}
           <button type="button" className="btn" onClick={onDone}>
