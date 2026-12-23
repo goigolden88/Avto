@@ -31,6 +31,7 @@ import {
   CHEAP_SPAN,
   cheapStations,
   consumptionText,
+  EARLY_TEXT,
   fillsCount,
   fuelNotes,
   fuelNoteText,
@@ -187,7 +188,8 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
 /**
  * «Итоги» (Р-23): цена километра с основанием и средний расход — по машине
  * на строку, траты по видам — общие; всё по машине и периоду из отбора,
- * вид записи не действует. АЗС подешевле — за полгода по всем машинам.
+ * вид записи не действует. Цена километра — по отрезку между показаниями
+ * одометра (Р-35), рядом его даты. АЗС подешевле — за полгода по всем машинам.
  * Свёрнутый блок показывает у заголовка сумму за период.
  */
 function Totals({
@@ -226,7 +228,8 @@ function Totals({
                     ? 'мало данных'
                     : `топливо ${perKmText(each.fuelMoney, each.distance, currency)} · всё ${perKmText(each.allMoney, each.distance, currency)}`}
                 </span>
-                <span className="muted">{basisText(each)}</span>
+                <span className="muted">{basisText(each, today())}</span>
+                {each.span?.early && perKm(each.allMoney, each.distance) !== null && <span className="muted">{EARLY_TEXT}</span>}
                 {each.suspects > 0 && <span className="warning">{suspectsText(each.suspects)}</span>}
                 {each.consumption && <span>Средний расход {consumptionText(each.consumption)}</span>}
               </li>
