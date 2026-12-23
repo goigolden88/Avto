@@ -3,11 +3,12 @@ import { config } from '../app/config.ts'
 import type { Entry } from '../app/model.ts'
 import { KIND_FIELDS } from '../modules/log/entries.ts'
 import { currentPeriod, type LogFilter } from '../modules/log/filter.ts'
-import { cheapStations, fuelNotes, perKm, periodStats } from '../modules/log/stats.ts'
+import { mileagesOf } from '../modules/log/pace.ts'
+import { cheapStations,fuelNotes, perKm, periodStats } from '../modules/log/stats.ts'
 import { kindOf } from '../modules/parking/kinds.ts'
 import { parkingsByCity, visitsOf } from '../modules/parking/parkings.ts'
 import { parkingStats, percent } from '../modules/parking/stats.ts'
-import { dueCount, lastReading, listPlans, planState, termOf } from '../modules/plans/plans.ts'
+import { aheadLineText, dueCount, listPlans, odometerDate, plansAhead, planState, termOf } from '../modules/plans/plans.ts'
 import { readCurrency } from '../modules/prefs/prefs.ts'
 import { rankRoutes } from '../modules/routes/compare.ts'
 import { pairsOf } from '../modules/routes/routes.ts'
@@ -329,20 +330,24 @@ describe.each(DAYS)('демо от %s', (day) => {
   })
 
   describe('планы', () => {
-    const list = listPlans(data.plans, day)
-    const states = list.open.map((plan) => planState(plan, day))
+    const mileages = mileagesOf(entries, day)
+    const list = listPlans(data.plans, day, mileages)
+    const states = list.open.map((plan) => planState(plan, day, mileages))
 
     it('просроченный, «с… по…», который идёт, регулярный, без срока с ориентиром по пробегу — и один сделанный', () => {
-      expect(states).toEqual(['overdue', 'due', 'later', 'none'])
+      expect(states).toEqual(['overdue', 'due', 'later', 'later'])
       const [, range, regular, open] = list.open
       expect(range?.until).toBeDefined()
       expect(regular && termOf(regular)).toBe('every')
-      expect(open?.odometer ?? 0).toBeGreaterThan(lastReading(open?.carId ?? '', entries)?.odometer ?? Infinity)
+      expect(open?.date).toBeUndefined()
+      expect(open?.odometer ?? 0).toBeGreaterThan(mileages.get(open?.carId ?? '')?.last.km ?? Infinity)
+      expect(open && odometerDate(open, mileages.get(open.carId))).not.toBeNull()
       expect(list.done).toHaveLength(1)
     })
 
-    it('на «Главной» демо — строка «пора»', () => {
-      expect(dueCount(data.plans, day)).toBe(2)
+    it('на «Главной» демо — строка «пора» и «Что впереди»', () => {
+      expect(dueCount(data.plans, day, mileages)).toBe(2)
+      expect(aheadLineText(plansAhead(data.plans, data.cars, day, mileages), day, mileages)).toBe('Что впереди: продлить ОСАГО — через 30 дней')
     })
 
     it('сделанный ссылается на ремонт журнала своей машины, дата — его', () => {

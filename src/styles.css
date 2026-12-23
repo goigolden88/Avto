@@ -333,6 +333,22 @@
   margin-bottom: 16px;
 }
 
+/* Планы на «Главной»: «пора» и «Что впереди» друг под другом, нажимается весь
+   блок — подчёркнута в нём только ссылка. */
+.plans-line {
+  color: inherit;
+  text-decoration: none;
+}
+
+.plans-line .link-btn {
+  text-decoration: underline;
+}
+
+.plans-line__text {
+  display: grid;
+  gap: 4px;
+}
+
 /* «Без траты» — над записью из «Сделано». */
 .plans__free {
   margin-bottom: 16px;
@@ -361,6 +377,11 @@
 .plan__top {
   flex-wrap: wrap;
   gap: 0 12px;
+}
+
+/* Пробег и примерная дата — строкой, основание под ней — серым. */
+.plan__odometer {
+  font-size: 14px;
 }
 
 /* «пора» и «просрочено» — словом, не только цветом. */

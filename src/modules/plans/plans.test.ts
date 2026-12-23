@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Car, Entry, Plan } from '../../app/model.ts'
+import { addDays } from '../../shared/core/dates.ts'
 import { buildEntry, withKind } from '../log/entries.ts'
+import { mileagesOf } from '../log/pace.ts'
 import {
   addMonthsToDay,
   buildPlan,
@@ -20,15 +22,17 @@ import {
   EVERY_WRONG,
   everyOf,
   isDue,
-  lastReading,
+  aheadLineText,
   listPlans,
   markDone,
   newPlanDraft,
   NEXT_STAYS,
   nextPlan,
+  odometerDate,
   odometerText,
   planCarOptions,
   planDraftOf,
+  plansAhead,
   planState,
   reopenPlan,
   reopenQuestion,
@@ -227,7 +231,7 @@ describe('пришёл ли срок', () => {
     expect(isDue(plan('p'), day)).toBe(false)
   })
 
-  it('ориентир по пробегу на срок не влияет', () => {
+  it('ориентир без пробега в журнале на срок не влияет', () => {
     expect(planState(plan('p', { odometer: 1 }), day)).toBe('none')
     expect(planState(plan('p', { date: '2026-12-01', odometer: 1 }), day)).toBe('later')
   })
@@ -312,21 +316,178 @@ describe('ориентир по пробегу', () => {
   ]
 
   it('последний пробег машины — по дате, в один день — большее показание; без одометра, удалённые и чужие — мимо', () => {
-    expect(lastReading('car-1', entries)).toEqual({ odometer: 112_340, date: '2026-10-12' })
-    expect(lastReading('car-9', entries)).toBeNull()
+    expect(mileagesOf(entries, day).get('car-1')?.last).toMatchObject({ km: 112_340, date: '2026-10-12' })
+    expect(mileagesOf(entries, day).get('car-9')).toBeUndefined()
   })
 
   it('показание, которое не сходится с соседними, последним не бывает (Р-32)', () => {
     const typo = entry('01J0000000000000000000000G', { date: '2026-10-17', odometer: 1_123_900 })
-    expect(lastReading('car-1', [...entries, typo])).toEqual({ odometer: 112_340, date: '2026-10-12' })
+    expect(mileagesOf([...entries, typo], day).get('car-1')?.last).toMatchObject({ km: 112_340, date: '2026-10-12' })
+  })
+})
+
+describe('дата по пробегу — Р-36', () => {
+  /** Показания машины: за сколько дней до `from` и сколько километров. */
+  const log = (list: readonly (readonly [ago: number, km: number])[], from = day, carId = 'car-1') =>
+    list.map(([ago, odometer], i) => entry(`${carId}-${i}`, { carId, date: addDays(from, -ago), odometer }))
+  /** 40 км в день, последнее показание — 112 400 км десять дней назад: сегодня около 112 800. */
+  const STEADY = [[100, 108_800], [55, 110_600], [10, 112_400]] as const
+  const lines = (fields: Partial<Plan>, entries: readonly Entry[], today = day) => {
+    const { text, note } = odometerText(plan('p', fields), mileagesOf(entries, today).get('car-1'), today)
+    return [plain(text), plain(note)]
+  }
+  const BASIS = 'по 3 показаниям с 10.07, 40 км в день'
+
+  it.each([
+    { name: 'темп есть — месяц', odometer: 116_000, text: 'к 116 000 км · сейчас около 112 800 км · примерно в январе 2027' },
+    { name: 'тот же год — без года', odometer: 114_600, text: 'к 114 600 км · сейчас около 112 800 км · примерно в декабре' },
+    { name: 'меньше 45 дней — недели', odometer: 113_640, text: 'к 113 640 км · сейчас около 112 800 км · примерно через 3 недели' },
+    { name: '44 дня — ещё недели', odometer: 114_560, text: 'к 114 560 км · сейчас около 112 800 км · примерно через 6 недель' },
+    { name: 'неделя — без числа', odometer: 113_080, text: 'к 113 080 км · сейчас около 112 800 км · примерно через неделю' },
+    { name: 'меньше недели — дни', odometer: 113_000, text: 'к 113 000 км · сейчас около 112 800 км · примерно через 5 дней' },
+    { name: 'завтра', odometer: 112_840, text: 'к 112 840 км · сейчас около 112 800 км · примерно завтра' },
+    { name: 'больше двух лет', odometer: 142_100, text: 'к 142 100 км · сейчас около 112 800 км · больше чем через два года' },
+    { name: 'по расчёту проехали', odometer: 112_800, text: 'к 112 800 км · сейчас около 112 800 км · по расчёту — уже, проверьте одометр' },
+  ])('$name', ({ odometer, text }) => {
+    expect(lines({ odometer }, log(STEADY))).toEqual([text, BASIS])
   })
 
-  it('рядом с ориентиром — последний пробег из журнала; нет его — только ориентир', () => {
-    const target = plan('p', { odometer: 120_000 })
-    expect(plain(odometerText(target, { odometer: 112_340, date: '2026-10-12' }, day))).toBe('к 120 000 км · сейчас 112 340 км (12.10)')
-    expect(plain(odometerText(target, { odometer: 112_340, date: '2025-12-30' }, day))).toBe('к 120 000 км · сейчас 112 340 км (30.12.2025)')
-    expect(plain(odometerText(target, null, day))).toBe('к 120 000 км')
-    expect(odometerText(plan('p'), { odometer: 1, date: day }, day)).toBe('')
+  it('журнал дошёл — «пора по пробегу» с показанием и его днём, и без темпа тоже', () => {
+    expect(lines({ odometer: 112_400 }, log(STEADY))).toEqual(['пора по пробегу: 112 400 км (08.10)', ''])
+    expect(lines({ odometer: 112_000 }, log([[100, 112_400]]))).toEqual(['пора по пробегу: 112 400 км (10.07)', ''])
+  })
+
+  it('темпа нет — последний пробег и причина; пробега нет — только ориентир; ориентира нет — ничего', () => {
+    expect(lines({ odometer: 120_000 }, log([[6, 112_340]]))).toEqual([
+      'к 120 000 км · сейчас 112 340 км (12.10)',
+      'дата появится, когда будет три показания за месяц',
+    ])
+    expect(lines({ odometer: 120_000 }, log([[292, 112_340]]))).toEqual([
+      'к 120 000 км · сейчас 112 340 км (30.12.2025)',
+      'последний пробег давно — впишите свежий',
+    ])
+    expect(lines({ odometer: 120_000 }, [])).toEqual(['к 120 000 км', ''])
+    expect(lines({}, log(STEADY))).toEqual(['', ''])
+    expect(lines({ odometer: Number.NaN }, log(STEADY))).toEqual(['', ''])
+  })
+
+  it('последнему показанию 45 дней — дата есть, 46 — нет', () => {
+    const stood = (ago: number) => log([[ago + 60, 108_000], [ago + 30, 109_200], [ago, 110_400]])
+    expect(lines({ odometer: 120_000 }, stood(45))[0]).toContain('примерно в')
+    expect(lines({ odometer: 120_000 }, stood(46))[1]).toBe('последний пробег давно — впишите свежий')
+  })
+
+  it('через Новый год — с годом', () => {
+    const december = '2026-12-20'
+    expect(lines({ odometer: 115_000 }, log(STEADY, december), december)[0]).toContain('примерно в феврале 2027')
+  })
+
+  it('расчётная дата: ошибочное показание её не меняет, чужая машина — тоже', () => {
+    const target = plan('p', { odometer: 116_000 })
+    const dateOf = (entries: readonly Entry[]) => odometerDate(target, mileagesOf(entries, day).get('car-1'))
+    expect(dateOf(log(STEADY))).toBe('2027-01-06')
+    const typo = entry('typo', { date: addDays(day, -30), odometer: 1_116_000 })
+    expect(dateOf([...log(STEADY), typo])).toBe('2027-01-06')
+    expect(dateOf([...log(STEADY), ...log([[60, 1_000], [30, 9_000], [0, 17_000]], day, 'car-2')])).toBe('2027-01-06')
+    expect(dateOf(log([[0, 116_000]]))).toBeNull()
+    expect(dateOf([])).toBeNull()
+  })
+
+  it('«пора» — только по журналу: расчёт прошёл — ещё нет, сделанный и удалённый — тоже нет', () => {
+    const mileages = mileagesOf(log(STEADY), day)
+    expect(planState(plan('p', { odometer: 112_500 }), day, mileages)).toBe('later')
+    expect(planState(plan('p', { odometer: 112_400 }), day, mileages)).toBe('due')
+    const plans = [
+      plan('a', { odometer: 112_000 }),
+      plan('b', { odometer: 112_500 }),
+      plan('c', { odometer: 112_000, doneDate: '2026-10-10' }),
+      plan('d', { odometer: 112_000, deleted: true }),
+      plan('e', { odometer: 112_000, carId: 'car-2' }),
+      plan('f', { date: '2026-10-01' }),
+    ]
+    expect(dueCount(plans, day, mileages)).toBe(2)
+  })
+
+  it('и дата, и пробег: «пора» по тому, что раньше', () => {
+    const mileages = mileagesOf(log(STEADY), day)
+    expect(planState(plan('p', { date: '2026-12-01', odometer: 112_000 }), day, mileages)).toBe('due')
+    expect(planState(plan('p', { date: day, odometer: 130_000 }), day, mileages)).toBe('due')
+    expect(planState(plan('p', { date: '2026-10-01', odometer: 112_000 }), day, mileages)).toBe('overdue')
+  })
+
+  it('порядок: просрочено, пора по дате и пробегу, ближайшее из срока и расчётной даты, внизу — без них', () => {
+    const plans = [
+      plan('01-none'),
+      plan('02-none-far-car', { odometer: 1, carId: 'car-9' }),
+      plan('03-km-january', { odometer: 116_000 }),
+      plan('04-date-december', { date: '2026-12-01' }),
+      plan('05-date-far-km-soon', { date: '2027-05-01', odometer: 113_200 }),
+      plan('06-km-passed', { odometer: 112_500 }),
+      plan('07-due-date', { date: day }),
+      plan('08-due-km', { odometer: 112_000 }),
+      plan('09-overdue', { date: '2026-10-12' }),
+    ]
+    expect(listPlans(plans, day, mileagesOf(log(STEADY), day)).open.map((each) => each.id)).toEqual([
+      '09-overdue',
+      '08-due-km',
+      '07-due-date',
+      '06-km-passed',
+      '05-date-far-km-soon',
+      '04-date-december',
+      '03-km-january',
+      '01-none',
+      '02-none-far-car',
+    ])
+  })
+
+  it('срок впереди — «через 28 дней» рядом; дальше 90 дней и прошедший — только дата', () => {
+    const term = (date: string, fields: Partial<Plan> = {}) => termText(plan('p', { date, ...fields }), day)
+    expect(term(day)).toBe('срок 18.10.2026 · сегодня')
+    expect(term('2026-10-19')).toBe('срок 19.10.2026 · завтра')
+    expect(term('2026-11-15')).toBe('срок 15.11.2026 · через 28 дней')
+    expect(term(addDays(day, 90))).toBe('срок 16.01.2027 · через 90 дней')
+    expect(term(addDays(day, 91))).toBe('срок 17.01.2027')
+    expect(term('2026-10-17')).toBe('срок 17.10.2026')
+    expect(term('2026-10-20', { until: '2026-10-30' })).toBe('с 20.10.2026 по 30.10.2026 · через 2 дня')
+    expect(term('2026-10-20', { everyMonths: 6 })).toBe('срок 20.10.2026 · через 2 дня · каждые 6 мес.')
+    expect(term('вчера')).toBe('срок вчера')
+  })
+
+  describe('«Что впереди»', () => {
+    const cars: Car[] = [
+      { id: 'car-1', updatedAt: at, name: 'Солярис' },
+      { id: 'car-2', updatedAt: at, name: 'Нива', archived: true },
+    ]
+    const mileages = mileagesOf(log(STEADY), day)
+    const line = (plans: readonly Plan[]) => aheadLineText(plansAhead(plans, cars, day, mileages), day, mileages)
+
+    it('до двух ближайших: срок — точно, по пробегу — примерно', () => {
+      const oil = plan('1', { what: 'Масло', odometer: 113_640 })
+      const policy = plan('2', { what: 'ОСАГО', date: '2026-10-30' })
+      const later = plan('3', { what: 'ТО', date: '2026-11-17' })
+      expect(line([oil, later, policy])).toBe('Что впереди: ОСАГО — через 12 дней · Масло — примерно через 3 недели')
+      expect(line([later])).toBe('Что впереди: ТО — через 30 дней')
+    })
+
+    it('дальше 30 дней, «пора», без срока, сделанный, удалённый и машина в архиве — не впереди', () => {
+      expect(
+        line([
+          plan('1', { date: '2026-11-18' }),
+          plan('2', { odometer: 114_040 }),
+          plan('3', { date: day }),
+          plan('4', { odometer: 112_000 }),
+          plan('5'),
+          plan('6', { date: '2026-10-20', doneDate: '2026-10-10' }),
+          plan('7', { date: '2026-10-20', deleted: true }),
+          plan('8', { date: '2026-10-20', carId: 'car-2' }),
+        ]),
+      ).toBe('')
+      expect(line([])).toBe('')
+    })
+
+    it('по расчёту проехали, а в журнале нет — план не пропадает', () => {
+      expect(line([plan('1', { what: 'Масло', odometer: 112_500 })])).toBe('Что впереди: Масло — по расчёту уже, проверьте одометр')
+    })
   })
 })
 

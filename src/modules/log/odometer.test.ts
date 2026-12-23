@@ -6,12 +6,12 @@ import { ALL, type LogFilter } from './filter.ts'
 import {
   conflictOf,
   conflictText,
-  lastTaken,
   MAX_KM_PER_DAY,
   odometerIn,
   odometersOf,
   parseOdometer,
   readingDay,
+  sinceReset,
   suspectsText,
 } from './odometer.ts'
 import { basisText, fuelNotes, fuelNoteText, perKmText, periodStats } from './stats.ts'
@@ -181,9 +181,20 @@ describe('какое показание не берётся', () => {
 
 describe('последнее взятое показание', () => {
   it('непринятое не отдаётся, в один день — большее', () => {
-    expect(lastTaken('C1', fills(withKm(5, 505_000)))).toMatchObject({ km: 50_000, date: '2026-10-05' })
-    expect(lastTaken('C1', fills([['2026-10-10', 40_520], ['2026-10-10', 40_500]]))?.km).toBe(40_520)
-    expect(lastTaken('C9', fills(RIGHT))).toBeNull()
+    const last = (list: readonly (readonly [string, number])[]) => odometersOf(fills(list)).get('C1')?.taken.at(-1)
+    expect(last(withKm(5, 505_000))).toMatchObject({ km: 50_000, date: '2026-10-05' })
+    expect(last([['2026-10-10', 40_520], ['2026-10-10', 40_500]])?.km).toBe(40_520)
+  })
+})
+
+describe('показания с последнего нового отсчёта', () => {
+  const kmSince = (list: readonly (readonly [string, number])[]) =>
+    sinceReset(odometersOf(fills(list)).get('C1')?.taken ?? []).map((reading) => reading.km)
+
+  it('щиток не меняли — все; меняли — только после замены', () => {
+    expect(kmSince(RIGHT)).toEqual(RIGHT.map(([, km]) => km))
+    expect(kmSince(DASHBOARD)).toEqual([10, 500, 1_500])
+    expect(kmSince([])).toEqual([])
   })
 })
 
