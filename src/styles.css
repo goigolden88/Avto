@@ -356,6 +356,13 @@
   border-bottom: 0;
 }
 
+/* Рядом с названием метке тесно — она уходит на свою строку, а название
+   остаётся во всю ширину. */
+.plan__top {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
 /* «пора» и «просрочено» — словом, не только цветом. */
 .plan__state {
   color: var(--due);
@@ -400,7 +407,49 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  padding-left: 12px;
+  padding-left: 8px;
+}
+
+/* Слова рядом с числом на узком экране переносятся: «18 отметок», «медиана
+   21 поездки». Само число с единицей держит неразрывный пробел в тексте. */
+.stats .num.muted,
+.stats .num--text {
+  white-space: normal;
+}
+
+/* ─── Узкий экран ─────────────────────────────────────────────────────────── */
+
+/* Слово длиннее строки рвётся, остальные переносятся целиком. */
+.entry,
+.car,
+.pair__head,
+.pair__name,
+.timer,
+.timer-line,
+.screen-head h1,
+.pair-view__head,
+.stats td:first-child,
+.totals__car,
+.confirm,
+.muted {
+  overflow-wrap: break-word;
+}
+
+/* Имя маршрута и город — заголовком блока. Текст в кнопке заголовка сжимается
+   ниже своего слова только с `anywhere`; короткие слова это не рвёт. */
+.routes .fold__btn,
+.parkings .fold__btn {
+  overflow-wrap: anywhere;
+}
+
+/* Текст ужимается сам, а не выталкивает соседа — сумму или кнопку — за край. */
+.entry__top > :first-child,
+.pair__head > :first-child,
+.timer-line > :first-child,
+.pair__name,
+.parking__open,
+.plan__open {
+  min-width: 0;
 }
 
 /* Справка (Р-30): длинное название раздела переносится, а не уезжает за

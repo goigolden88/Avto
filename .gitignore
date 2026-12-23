@@ -21,6 +21,9 @@ node_modules/
 dist
 .cache
 
+# Снимки экранов — `npm run shots`
+/shots/
+
 # Vite files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*

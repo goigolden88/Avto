@@ -179,7 +179,7 @@ function CurrencySettings() {
               </button>
             ))}
           </div>
-          <div className="row">
+          <div className="row row--wrap">
             <label className="field">
               <span>Своя</span>
               <input

@@ -187,7 +187,7 @@ function Overview({
               return (
                 <li key={plan.id} className="plan">
                   <button type="button" className="car plan__open" onClick={() => edit(plan)}>
-                    <span className="entry__top">
+                    <span className="entry__top plan__top">
                       <span className="car__name">{plan.what}</span>
                       {state && <span className="plan__state">{state}</span>}
                     </span>

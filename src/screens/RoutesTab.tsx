@@ -364,11 +364,11 @@ function RouteBlock({ ctx, route, stats }: { ctx: Context; route: Route; stats: 
             <tbody>
               <tr>
                 <td>Будни</td>
-                <td className="num">{basisText(stats.weekdays)}</td>
+                <td className="num num--text">{basisText(stats.weekdays)}</td>
               </tr>
               <tr>
                 <td>Выходные</td>
-                <td className="num">{basisText(stats.weekend)}</td>
+                <td className="num num--text">{basisText(stats.weekend)}</td>
               </tr>
             </tbody>
           </table>
@@ -560,7 +560,7 @@ export function TimerLine() {
     <section className="block panel timer-line">
       <span>
         {route
-          ? `Идёт замер: ${routeTitle(route, pointNames(data.points))}, ${timerMinutes(timer, now)} мин в пути.`
+          ? `Идёт замер: ${routeTitle(route, pointNames(data.points))}, ${timerMinutes(timer, now)} мин в пути.`
           : 'Идёт замер, но маршрут удалён.'}
       </span>
       <Link className="link-btn" to="/routes">

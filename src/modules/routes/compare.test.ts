@@ -74,9 +74,9 @@ describe('расчёт маршрута', () => {
   })
 
   it('число вместе с основанием', () => {
-    expect(basisText({ median: 38, count: 6 })).toBe('38 мин — медиана 6 поездок')
-    expect(basisText({ median: 40, count: 1 })).toBe('40 мин — медиана 1 поездки')
-    expect(basisText({ median: 40, count: 21 })).toBe('40 мин — медиана 21 поездки')
+    expect(basisText({ median: 38, count: 6 })).toBe('38 мин — медиана 6 поездок')
+    expect(basisText({ median: 40, count: 1 })).toBe('40 мин — медиана 1 поездки')
+    expect(basisText({ median: 40, count: 21 })).toBe('40 мин — медиана 21 поездки')
     expect(manualText(routeStats([trip('T1', 30), trip('T2', 40, { source: 'manual' })]))).toBe('вручную — 1 из 2')
     expect(manualText(routeStats([trip('T1', 30)]))).toBe('все замером')
     expect(tripsCount(3)).toBe('3 поездки')
