@@ -54,6 +54,8 @@ const VIEW_NAMES = { open: 'как открылся', unfolded: 'всё раск
  * `prepare` — что нажать после открытия, в обоих видах. `empty` — экран новой
  * установки, снимается до входа в демо. `last` — меняет то, что помнит
  * устройство (идёт замер, новая запись в демо): снимается последним.
+ * `openOnly` — только «как открылся»: стоит на «Ниве», а к раскрытым видам
+ * `newdash` уже сменил ей щиток и `deleted` удалил её.
  */
 const SCREENS = [
   { name: 'empty-home', path: '/', title: 'Авто', empty: true },
@@ -95,13 +97,14 @@ const SCREENS = [
   { name: 'timer', path: '/routes', title: 'Маршруты', prepare: startTimer, last: true },
   // Длинное слово и сумма от миллиона: в демо их нет, а у человека бывают.
   { name: 'longplan', path: '/plans', title: 'Планы', prepare: addLongPlan, last: true },
-  { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true },
+  // Все три строки планов: «пора», «Проверьте одометр», «Что впереди».
+  { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true, openOnly: true },
   { name: 'longsum', path: '/', title: 'Авто', prepare: addLongSum, last: true },
   { name: 'longyear', path: '/', title: 'Авто', prepare: openLongYear, last: true },
   // «АЗС подешевле» с названием одним длинным словом.
   { name: 'longstation', path: '/', title: 'Авто', prepare: addLongStation, last: true },
   // Замена щитка внутри отрезка: оговорка под ценой километра.
-  { name: 'newdash', path: '/', title: 'Авто', prepare: addNewDash, last: true },
+  { name: 'newdash', path: '/', title: 'Авто', prepare: addNewDash, last: true, openOnly: true },
   // «Недавно удалённое»: запись с длинным словом и машина со всеми записями.
   { name: 'deleted', path: '/settings', title: 'Настройки', prepare: openDeleted, last: true },
 ]
@@ -379,23 +382,43 @@ async function addLongPlan() {
   await waitFor(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`, 'план с длинным словом')
 }
 
-/** «Что впереди» на «Главной» с длинным словом: план заводится, если его ещё нет. */
+const CHECK_PLAN = 'Масло в раздатке'
+
+/**
+ * План «Нивы» с ориентиром между последним показанием демо и пробегом по
+ * расчёту: проверить одометр.
+ */
+async function addCheckPlan() {
+  await press('Добавить план')
+  await choose('plan-car', 'Нива')
+  await fill('plan-what', CHECK_PLAN)
+  await fill('plan-odometer', '99440')
+  await press('Сохранить')
+  await waitFor(`document.querySelector('#root').innerText.includes(${JSON.stringify(CHECK_PLAN)})`, 'план с пройденным ориентиром')
+}
+
+/** Все три строки планов на «Главной», в «Что впереди» — длинное слово: планы заводятся, если их ещё нет. */
 async function openLongAhead() {
   await openPath('/plans')
   await addLongPlan()
+  await addCheckPlan()
   await openPath('/')
-  await waitFor(`document.querySelector('.plans-line')?.innerText.includes(${JSON.stringify(LONG_WORD)})`, 'длинное слово в «Что впереди»')
+  for (const text of ['Планы: пора', `Проверьте одометр: ${CHECK_PLAN}`, `Что впереди: ${LONG_WORD}`]) {
+    await waitFor(`document.querySelector('.plans-line')?.innerText.includes(${JSON.stringify(text)})`, `строка «${text}» на «Главной»`)
+  }
 }
 
 /** Ремонт на сумму от миллиона; второй вид экрана — запись уже есть. */
 async function addLongSum() {
-  if (await run(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`)) return
+  // Именно в журнале: то же слово стоит и в «Что впереди» над ним.
+  const seen = `[...document.querySelectorAll('.entry')].some((el) => el.textContent.includes(${JSON.stringify(LONG_WORD)}))`
+  if (await run(seen)) return
   await press('Добавить запись')
   await press('Ремонт')
   await fill('what', LONG_WORD)
   await fill('amount', '1234567,89')
   await press('Сохранить')
-  await waitFor(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`, 'запись с длинным словом')
+  await waitFor(seen, 'запись с длинным словом')
 }
 
 /** Место по названию или его части. */
@@ -423,10 +446,9 @@ async function addLongStation() {
   await waitFor(seen, 'длинное название в «АЗС подешевле»')
 }
 
-/** Две записи «Нивы» с пробегом нового щитка; второй вид экрана — записи уже есть. */
+/** Две записи «Нивы» с пробегом нового щитка. */
 async function addNewDash() {
   await choose('filter-car', 'Нива')
-  if (await run(`document.querySelector('#root').innerText.includes('новый щиток')`)) return
   for (const km of ['120', '480']) {
     await press('Добавить запись')
     await press('Прочее')
@@ -719,6 +741,7 @@ try {
   const pass = async (screens, views) => {
     for (const view of views) {
       for (const screen of screens) {
+        if (screen.openOnly && view !== 'open') continue
         try {
           await visit(screen, view)
         } catch (failure) {
