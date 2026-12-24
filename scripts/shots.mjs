@@ -60,6 +60,8 @@ const SCREENS = [
   { name: 'empty-routes', path: '/routes', title: 'Маршруты', empty: true },
   { name: 'empty-places', path: '/routes/parkings', title: 'Места', empty: true },
   { name: 'empty-plans', path: '/plans', title: 'Планы', empty: true },
+  // «Маршруты и места» есть, только пока вкладка спрятана (Р-38), — в демо раздела нет.
+  { name: 'empty-settings', path: '/settings', title: 'Настройки', empty: true, prepare: () => press('Маршруты и места') },
   { name: 'home', path: '/', title: 'Авто' },
   // «Месяц» в отборе: стрелки, итоги за месяц, цена километра.
   { name: 'month', path: '/', title: 'Авто', prepare: () => press('Месяц') },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { db } from '../app/core.ts'
 import type { Parking, Point, Route, Trip } from '../app/model.ts'
+import { hasRoutesRecords, ROUTES_STORES, routesUse, type RoutesUse } from '../modules/routes/tab.ts'
 import { readTimer, TIMER_KEY, type Timer } from '../modules/routes/timer.ts'
 
 export type RoutesData = {
@@ -102,6 +103,54 @@ export function useTimer(): {
   const stop = useCallback(() => save(null), [save])
 
   return { timer, known, start, stop }
+}
+
+/**
+ * Пользуются ли маршрутами и местами — по этому видна вкладка (Р-38).
+ * Отдаёт одно слово, а не записи: приложение перерисовывается, только когда
+ * ответ поменялся, а не на каждую поездку.
+ */
+export function useRoutesUse(): RoutesUse {
+  const { timer, known } = useTimer()
+  /** Есть ли живые записи; до чтения и при сбое — словом. */
+  const [stored, setStored] = useState<boolean | 'unknown' | 'failed'>('unknown')
+
+  useEffect(() => {
+    let alive = true
+    // Чтения могут закончиться не по порядку: верно только последнее.
+    let seq = 0
+    const reload = async () => {
+      const mine = ++seq
+      let next: boolean | 'failed'
+      try {
+        const [points, routes, trips, parkings, parkingVisits] = await Promise.all([
+          db.getAll('points'),
+          db.getAll('routes'),
+          db.getAll('trips'),
+          db.getAll('parkings'),
+          db.getAll('parkingVisits'),
+        ])
+        next = hasRoutesRecords({ points, routes, trips, parkings, parkingVisits })
+      } catch {
+        // О сбое скажет сам экран; здесь — только показать все вкладки.
+        next = 'failed'
+      }
+      if (alive && mine === seq) setStored(next)
+    }
+    void reload()
+    const off = db.onChange((event) => {
+      if (ROUTES_STORES.some((store) => store === event.store)) void reload()
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  if (typeof stored === 'string') return stored
+  // Записей нет, а про замер ещё не прочитано — отвечать рано.
+  if (!stored && !known) return 'unknown'
+  return routesUse(stored, timer)
 }
 
 /** Сейчас, мс, — обновляется раз в `every` мс, пока `on`: минуты замера идут сами. */

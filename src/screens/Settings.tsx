@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { config } from '../app/config.ts'
 import { db, importing } from '../app/core.ts'
 import {
@@ -14,6 +14,7 @@ import { CHANGES } from '../changes.ts'
 import { defaultCarId, sortCars } from '../modules/log/cars.ts'
 import { IMPORT_SPECS, planLogImport } from '../modules/log/import.ts'
 import { CURRENCY_HINTS, CURRENCY_MAX, DEFAULT_CURRENCY, readCurrency, withCurrency } from '../modules/prefs/prefs.ts'
+import { ROUTES_PATH } from '../modules/routes/tab.ts'
 import { formatDate, nowIso } from '../shared/core/dates.ts'
 import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
@@ -53,11 +54,12 @@ function describe(error: unknown): string {
  *
  * Разделов семь: «Синхронизация» — первой, за ней «Копия данных», «Машины»
  * (Р-04), «Валюта» (Р-17), «Импорт записей» (Р-10), «Демо-данные» (Я-44,
- * Я-45 «FamilyCore») и «О приложении».
+ * Я-45 «FamilyCore») и «О приложении». Пока вкладка «Маршруты» спрятана
+ * (`routesHidden`), после импорта — восьмой, «Маршруты и места» (Р-38).
  *
  * `?block=cars` — пришли с «Главной» завести машину: «Машины» раскрываются.
  */
-export function Settings() {
+export function Settings({ routesHidden }: { routesHidden: boolean }) {
   const [state, setState] = useState<State>({ status: 'loading' })
   const [params] = useSearchParams()
 
@@ -93,6 +95,8 @@ export function Settings() {
       <CurrencySettings />
 
       <ImportSettings onChanged={load} />
+
+      {routesHidden && <RoutesSettings />}
 
       <DemoSettings />
 
@@ -258,6 +262,25 @@ function ImportSettings({ onChanged }: { onChanged: () => Promise<void> }) {
           onChanged={onChanged}
         />
       )}
+    </Fold>
+  )
+}
+
+// ─── Маршруты и места (Р-38) ───────────────────────────────────────────────
+
+/** Вход в «Маршруты», пока вкладки нет. Заведут первую запись — раздел пропадёт, вкладка останется. */
+function RoutesSettings() {
+  return (
+    <Fold id="settings:routes" title="Маршруты и места" folded>
+      <p className="muted">
+        Какой дорогой ехать быстрее и где проще встать — по вашим поездкам и отметкам; заведёте первую точку или место —
+        «Маршруты» останутся вкладкой внизу.
+      </p>
+      <div className="row">
+        <Link className="btn" to={ROUTES_PATH}>
+          Открыть «Маршруты»
+        </Link>
+      </div>
     </Fold>
   )
 }
