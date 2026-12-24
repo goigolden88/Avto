@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { config } from './app/config.ts'
 import { db, sync } from './app/core.ts'
 import { ROUTES_PATH, routesTabShown, type RoutesUse } from './modules/routes/tab.ts'
+import { reminders } from './notify.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { Help } from './screens/Help.tsx'
@@ -53,6 +54,8 @@ function Shell({ use }: { use: RoutesUse }) {
 
 export function App() {
   useEffect(() => sync?.startAutoSync(), [])
+  // Звонки о сроках планов (Р-39): план звонков следует за записями. В демо звонка нет.
+  useEffect(() => reminders.bell?.start(), [])
   const use = useRoutesUse()
 
   return (

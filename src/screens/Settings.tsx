@@ -11,15 +11,20 @@ import {
   type SyncedStore,
 } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
+import { deletedRows } from '../deleted.ts'
 import { defaultCarId, sortCars } from '../modules/log/cars.ts'
 import { IMPORT_SPECS, planLogImport } from '../modules/log/import.ts'
+import { REMIND_EARLY_TEXT } from '../modules/plans/plans.ts'
 import { CURRENCY_HINTS, CURRENCY_MAX, DEFAULT_CURRENCY, readCurrency, withCurrency } from '../modules/prefs/prefs.ts'
 import { ROUTES_PATH } from '../modules/routes/tab.ts'
+import { reminders } from '../notify.ts'
 import { formatDate, nowIso } from '../shared/core/dates.ts'
 import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
+import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
@@ -40,6 +45,11 @@ const LABELS: Record<SyncedStore, string> = {
   plans: 'Планы',
 }
 
+/** О чём напоминания (Р-39) — видно и до включения. */
+const REMIND_ABOUT =
+  `Уведомление в день срока плана — ОСАГО, ТО, ремонт; у плана, который повторяется раз в год и реже, — ещё и за ${REMIND_EARLY_TEXT}. ` +
+  'Каждый день не зовёт: нет планов со сроком — нет и уведомлений.'
+
 type Row = { store: SyncedStore; live: number; total: number }
 
 type State = { status: 'loading' } | { status: 'ready'; rows: Row[] } | { status: 'failed'; message: string }
@@ -52,10 +62,11 @@ function describe(error: unknown): string {
  * Настройки разделами, свёрнутыми: в них заходят за чем-то одним, и экран
  * читается как оглавление. Устройство — «Трапезы» и «Злотых».
  *
- * Разделов семь: «Синхронизация» — первой, за ней «Копия данных», «Машины»
- * (Р-04), «Валюта» (Р-17), «Импорт записей» (Р-10), «Демо-данные» (Я-44,
- * Я-45 «FamilyCore») и «О приложении». Пока вкладка «Маршруты» спрятана
- * (`routesHidden`), после импорта — восьмой, «Маршруты и места» (Р-38).
+ * Разделов девять: «Синхронизация» — первой, за ней «Напоминания» (Р-39),
+ * «Копия данных», «Машины» (Р-04), «Валюта» (Р-17), «Импорт записей» (Р-10),
+ * «Недавно удалённое» (Я-54 «FamilyCore»), «Демо-данные» (Я-44, Я-45
+ * «FamilyCore») и «О приложении». Пока вкладка «Маршруты» спрятана
+ * (`routesHidden`), после импорта — ещё «Маршруты и места» (Р-38).
  *
  * `?block=cars` — пришли с «Главной» завести машину: «Машины» раскрываются.
  */
@@ -88,6 +99,8 @@ export function Settings({ routesHidden }: { routesHidden: boolean }) {
 
       <SyncSettings onChanged={load} />
 
+      <ReminderSettings reminders={reminders} about={REMIND_ABOUT} />
+
       <BackupSettings onChanged={load} />
 
       <CarsSettings reveal={params.get('block') === 'cars'} />
@@ -97,6 +110,9 @@ export function Settings({ routesHidden }: { routesHidden: boolean }) {
       <ImportSettings onChanged={load} />
 
       {routesHidden && <RoutesSettings />}
+
+      {/* План живёт и без записи журнала: по `entryId` удалённое следом не возвращается. */}
+      <RecentlyDeleted rows={deletedRows} soft={['entryId']} />
 
       <DemoSettings />
 

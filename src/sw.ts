@@ -1,12 +1,13 @@
 /**
  * Service worker «Авто» — точка входа `injectManifest`. Кеш, работа без
  * сети, автообновление и тап по уведомлению — ядра (`shared/sw.ts`).
- *
- * Напоминать пока не о чем: напоминаний в «Авто» нет, и фоновую проверку
- * никто не включает. Ядро просит проверку обязательно — даётся пустая;
- * своя появится вместе с `notify.ts`, когда будет о чём напоминать.
+ * О чём напоминать — `notify.ts`; звонки сервера слушает клиент «Звонка» (Р-39).
  */
 
+import { listen } from '../zvonok/client/worker.ts'
+import { reminders } from './notify.ts'
+import { zvonok } from './push.ts'
 import { startWorker } from './shared/sw.ts'
 
-startWorker({ remind: async () => undefined })
+startWorker({ remind: reminders.remind })
+listen(zvonok, reminders.ring)

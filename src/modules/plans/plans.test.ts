@@ -8,6 +8,7 @@ import {
   buildPlan,
   carLabel,
   completePlan,
+  daysOfRing,
   DONE_DAY_FUTURE,
   DONE_DAY_MISSING,
   doneDayError,
@@ -34,6 +35,9 @@ import {
   planDraftOf,
   plansAhead,
   planState,
+  plansToRemind,
+  remindDays,
+  remindText,
   reopenPlan,
   reopenQuestion,
   TERM_LABELS,
@@ -488,6 +492,123 @@ describe('дата по пробегу — Р-36', () => {
     it('по расчёту проехали, а в журнале нет — план не пропадает', () => {
       expect(line([plan('1', { what: 'Масло', odometer: 112_500 })])).toBe('Что впереди: Масло — по расчёту уже, проверьте одометр')
     })
+  })
+})
+
+describe('напоминание о сроке (Р-39)', () => {
+  const solaris: Car = { id: 'car-1', updatedAt: at, name: 'Солярис' }
+  const niva: Car = { id: 'car-2', updatedAt: at, name: 'Нива' }
+  const ids = (plans: readonly Plan[], cars: readonly Car[] = [solaris], on = day) =>
+    plansToRemind(plans, cars, on).map((each) => each.id)
+  const text = (plans: readonly Plan[], cars: readonly Car[] = [solaris], on = day) =>
+    remindText(plansToRemind(plans, cars, on), cars, on)
+
+  it('срок сегодня — зовёт, вчера и завтра — нет', () => {
+    expect(ids([plan('p-1', { date: day }), plan('p-2', { date: addDays(day, -1) }), plan('p-3', { date: addDays(day, 1) })])).toEqual(['p-1'])
+  })
+
+  it('через 14 дней — только повтор раз в год и реже', () => {
+    const date = addDays(day, 14)
+    expect(
+      ids([
+        plan('p-1', { date, everyMonths: 12 }),
+        plan('p-2', { date, everyMonths: 6 }),
+        plan('p-3', { date }),
+        plan('p-4', { date, everyMonths: 24 }),
+        plan('p-5', { date: addDays(day, 13), everyMonths: 12 }),
+        // Испорченный повтор и повтор рядом с «по» — не повтор.
+        plan('p-6', { date, everyMonths: 12.5 }),
+        plan('p-7', { date, everyMonths: 12, until: addDays(day, 20) }),
+      ]),
+    ).toEqual(['p-1', 'p-4'])
+  })
+
+  it('«с… по…» — первый день, а не середина и не последний', () => {
+    const range = plan('p-1', { date: day, until: addDays(day, 5) })
+    expect(ids([range])).toEqual(['p-1'])
+    expect(ids([range], [solaris], addDays(day, 3))).toEqual([])
+    expect(ids([range], [solaris], addDays(day, 5))).toEqual([])
+  })
+
+  it('сделанный, удалённый, без срока, с испорченной датой, машина в архиве или удалена — молчат', () => {
+    const silent = [
+      plan('p-1', { date: day, doneDate: day }),
+      plan('p-2', { date: day, deleted: true }),
+      plan('p-3', { odometer: 100 }),
+      plan('p-4', { date: '2026-13-45' }),
+    ]
+    expect(ids(silent)).toEqual([])
+    expect(remindDays(silent, [solaris], day)).toEqual([])
+    expect(ids([plan('p-5', { date: day })], [{ ...solaris, archived: true }])).toEqual([])
+    expect(ids([plan('p-5', { date: day })], [{ ...solaris, deleted: true }])).toEqual([])
+    // Машина ещё не приехала синхронизацией — срок от этого не пропадает.
+    expect(ids([plan('p-5', { date: day })], [])).toEqual(['p-5'])
+  })
+
+  it('дни звонков: со вчера и на 60 дней вперёд, один день — один раз', () => {
+    const plans = [
+      plan('p-1', { date: addDays(day, -2) }),
+      plan('p-2', { date: addDays(day, -1) }),
+      plan('p-3', { date: day }),
+      plan('p-4', { date: day }),
+      plan('p-5', { date: addDays(day, 60), everyMonths: 12 }),
+      plan('p-6', { date: addDays(day, 61) }),
+    ]
+    expect(remindDays(plans, [solaris], day)).toEqual([addDays(day, -1), day, addDays(day, 46), addDays(day, 60)])
+    expect(remindDays([], [solaris], day)).toEqual([])
+  })
+
+  it('звонок говорит о своём дне: сегодня; опоздавший — о вчерашнем; отзвонившее вчера второй раз не зовёт', () => {
+    const now = new Date(2026, 9, 18, 12, 0, 30)
+    const today = new Date(2026, 9, 18, 12)
+    const yesterday = new Date(2026, 9, 17, 12)
+    expect(daysOfRing([today, new Date(2026, 9, 20, 12)], now)).toEqual(['2026-10-18'])
+    // Вчерашний ещё ждал, сегодняшнему рано.
+    expect(daysOfRing([yesterday, today], new Date(2026, 9, 18, 8))).toEqual(['2026-10-17'])
+    // Телефон молчал сутки — об обоих днях.
+    expect(daysOfRing([today, yesterday], now)).toEqual(['2026-10-17', '2026-10-18'])
+    // Не помним ни одного — сегодня; старше вчерашнего — уже не зовём.
+    expect(daysOfRing([], now)).toEqual(['2026-10-18'])
+    expect(daysOfRing([new Date(2026, 9, 16, 20)], now)).toEqual([])
+  })
+
+  it('один план — в заголовке: «Пора: …», «Через 2 недели: …», ниже срок', () => {
+    expect(text([plan('p-1', { what: 'продлить ОСАГО', date: day })])).toEqual({ title: 'Пора: продлить ОСАГО', body: 'Срок 18.10.2026' })
+    expect(text([plan('p-1', { what: 'продлить ОСАГО', date: '2026-11-01', everyMonths: 12 })])).toEqual({
+      title: 'Через 2 недели: продлить ОСАГО',
+      body: 'Срок 01.11.2026 · каждые 12 мес.',
+    })
+    expect(text([plan('p-1', { date: day, until: '2026-10-31' })])?.body).toBe('С 18.10.2026 по 31.10.2026')
+    expect(text([])).toBeNull()
+  })
+
+  it('звонок опоздал на день: срок — всё ещё «Пора», до срока — «Через 13 дней»', () => {
+    const late = addDays(day, -1)
+    const due = [plan('p-1', { what: 'ТО', date: late })]
+    expect(remindText(plansToRemind(due, [solaris], late), [solaris], day)?.title).toBe('Пора: ТО')
+    const early = [plan('p-1', { what: 'ОСАГО', date: addDays(late, 14), everyMonths: 12 })]
+    expect(remindText(plansToRemind(early, [solaris], late), [solaris], day)?.title).toBe('Через 13 дней: ОСАГО')
+  })
+
+  it('машин больше одной — с названием; вторая в архиве — без', () => {
+    const plans = [plan('p-1', { what: 'ТО', date: day })]
+    expect(text(plans, [solaris, niva])?.title).toBe('Пора: ТО (Солярис)')
+    expect(text(plans, [solaris, { ...niva, archived: true }])?.title).toBe('Пора: ТО')
+    expect(text([plan('p-1', { what: 'ТО', date: day, carId: 'car-9' })], [solaris, niva])?.title).toBe('Пора: ТО')
+  })
+
+  it('четыре плана в день — одним уведомлением: три названия «и ещё 1»', () => {
+    const four = ['ОСАГО', 'ТО', 'ремень', 'колодки'].map((what, index) => plan(`p-${index}`, { what, date: day }))
+    expect(text(four)).toEqual({ title: 'Пора: 4 плана', body: 'ОСАГО, ТО, ремень и ещё 1' })
+    expect(text(four.slice(0, 3))).toEqual({ title: 'Пора: 3 плана', body: 'ОСАГО, ТО, ремень' })
+  })
+
+  it('в один день и срок, и «за 2 недели» — сначала срок', () => {
+    const plans = [
+      plan('p-1', { what: 'ОСАГО', date: addDays(day, 14), everyMonths: 12 }),
+      plan('p-2', { what: 'ТО', date: day }),
+    ]
+    expect(text(plans)).toEqual({ title: 'Планы по машине: 2', body: 'Пора: ТО. Через 2 недели: ОСАГО' })
   })
 })
 

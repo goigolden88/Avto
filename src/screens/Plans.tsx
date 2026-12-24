@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Car, Entry, Plan } from '../app/model.ts'
+import { UNDO_HINT } from '../deleted.ts'
 import { activeCars, defaultCarId } from '../modules/log/cars.ts'
 import type { EntryDraft } from '../modules/log/entries.ts'
 import { mileagesOf } from '../modules/log/pace.ts'
@@ -475,7 +476,7 @@ function PlanForm({
         </div>
       ) : asking === 'delete' && base ? (
         <div className="panel confirm">
-          <p>Удалить план «{base.what}»? Это не отменить.</p>
+          <p>Удалить план «{base.what}»? {UNDO_HINT}</p>
           <div className="row">
             <button
               type="button"
