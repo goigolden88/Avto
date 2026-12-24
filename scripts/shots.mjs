@@ -89,6 +89,9 @@ const SCREENS = [
   { name: 'settings', path: '/settings', title: 'Настройки' },
   { name: 'carform', path: '/settings?block=cars', title: 'Настройки', prepare: () => press('Добавить машину') },
   { name: 'help', path: '/help', title: 'Справка' },
+  // «Спросить ИИ»: «всё раскрыто» — с текстом, который уйдёт.
+  { name: 'ask', path: '/ai', title: 'Спросить ИИ', prepare: askReady },
+  { name: 'askown', path: '/ai', title: 'Спросить ИИ', prepare: () => press('Свой вопрос') },
   { name: 'timer', path: '/routes', title: 'Маршруты', prepare: startTimer, last: true },
   // Длинное слово и сумма от миллиона: в демо их нет, а у человека бывают.
   { name: 'longplan', path: '/plans', title: 'Планы', prepare: addLongPlan, last: true },
@@ -328,6 +331,12 @@ async function openFine() {
   await press('Добавить запись')
   await press('Штраф')
   await tapFirst('input[name="paid"]')
+}
+
+/** Текст для ИИ собран — до этого «Скопировать» неактивна. */
+async function askReady() {
+  await waitFor(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Скопировать' && !el.disabled)`, 'текст для ИИ')
+  await settle()
 }
 
 /** Новый регулярный план: первый срок и «каждые, мес.». */

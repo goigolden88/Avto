@@ -704,7 +704,7 @@ async function scenario() {
   const helpFolds = await run(
     `[...document.querySelectorAll('.help .fold__btn')].map((el) => el.textContent.trim() + ':' + el.getAttribute('aria-expanded')).join(', ')`,
   )
-  const helpTitles = ['Главная', 'Журнал', 'Запись', 'Маршруты', 'Места', 'Планы', 'Настройки', 'Машины', 'Данные и синхронизация', 'Если что-то не так']
+  const helpTitles = ['Главная', 'Журнал', 'Запись', 'Маршруты', 'Места', 'Планы', 'Спросить ИИ', 'Настройки', 'Машины', 'Данные и синхронизация', 'Если что-то не так']
   check(
     'в справке разделы по экранам, «Данные и синхронизация» и «Если что-то не так» — все свёрнуты',
     helpFolds === helpTitles.map((title) => `${title}:false`).join(', '),
@@ -839,6 +839,7 @@ async function scenario() {
   check('«Что нового» — строка о спрятанной вкладке «Маршруты»', has(news, 'а вход — «Настройки» → «Маршруты и места»'), line(news, 'Маршруты и места'))
   check('«Что нового» — строка о напоминаниях', has(news, 'Напоминания о сроках планов — «Настройки» → «Напоминания»'), line(news, 'Напоминания о'))
   check('«Что нового» — строка о «Недавно удалённом»', has(news, 'Удалённое теперь можно вернуть'), line(news, 'Удалённое теперь'))
+  check('«Что нового» — строка о «Спросить ИИ»', has(news, '«Спросить ИИ» — новый значок на «Главной»'), line(news, 'Спросить ИИ'))
   check('«Что нового» — строка о копии данных',has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
@@ -870,6 +871,7 @@ async function scenario() {
 
   await syncScenario()
   await journalScenario()
+  await askScenario()
   await routesScenario()
   await parkingsScenario()
   await plansScenario()
@@ -3192,6 +3194,73 @@ async function journalScenario() {
   await sleep(500)
   await tap('Удалить', 300)
   await tap('Удалить', 800)
+}
+
+/**
+ * «Спросить ИИ» (Р-41, Я-50 «FamilyCore»): значок в шапке «Главной» → вопрос →
+ * в тексте таблица месяцев и запись журнала. В журнале к этому шагу одна
+ * заправка — сегодня, 2 000 $.
+ */
+async function askScenario() {
+  /** Готов ли текст: пока он собирается, «Скопировать» неактивна. */
+  const READY = `[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Скопировать' && !el.disabled)`
+  const prompt = async () => plainSpaces(await run(`document.querySelector('.prompt')?.textContent ?? ''`))
+
+  await go('/')
+  await waitFor(HOME_READY, 'журнал перед «Спросить ИИ»')
+
+  // Самый узкий экран: название и три значка — в одну строку.
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const head = await run(`(() => {
+    const title = document.querySelector('.screen-head h1').getBoundingClientRect()
+    const icons = [...document.querySelectorAll('.screen-head__tools .gear')]
+    const boxes = icons.map((el) => el.getBoundingClientRect())
+    const page = document.documentElement
+    return {
+      names: icons.map((el) => el.getAttribute('aria-label')).join(', '),
+      row: boxes.every((box) => box.top < title.bottom && box.bottom > title.top && box.left >= title.right - 0.5 && box.right <= page.clientWidth),
+      sizes: boxes.every((box) => box.width >= 44 && box.height >= 44),
+      sideways: page.scrollWidth - page.clientWidth,
+    }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check('в шапке «Главной» по порядку: справка, «Спросить ИИ», настройки', head?.names === 'Справка, Спросить ИИ, Настройки', head?.names)
+  check('на ширине 320 название и три значка — в одну строку, прокрутки вбок нет', head?.row === true && head.sizes === true && head.sideways <= 0, JSON.stringify(head))
+
+  await act(`document.querySelector('.screen-head__tools [aria-label="Спросить ИИ"]')?.click()`)
+  await waitFor(READY, 'текст для ИИ собран')
+  const opened = await screen()
+  check('значок открывает «Спросить ИИ»', (await run('location.hash')) === '#/ai' && has(opened, 'Спросить ИИ'), await run('location.hash'))
+  const labels = await run(`[...document.querySelectorAll('[aria-label="Вопрос"] [role="radio"]')].map((el) => el.textContent.trim()).join(', ')`)
+  check('вопросы — три готовых и свой', labels === 'На чём экономить, Что скоро по машине, Что изменилось, Свой вопрос', labels)
+  check('на экране сказано: заметки уходят как есть', has(opened, 'Заметки уходят как есть — проверьте в «Показать текст»'), line(opened, 'Заметки'))
+  const lit = await run(`document.querySelector('.tab[aria-current="page"]')?.textContent.trim() ?? ''`)
+  check('в нижней панели ни одна вкладка не подсвечена, как у «Настроек»', lit === '', lit)
+
+  await act(`byText('button', 'Что скоро по машине')?.click()`)
+  await sleep(300)
+  await unfold('Показать текст')
+  const text = await prompt()
+  const [year, month, day] = await run(`(() => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((each) => String(each).padStart(2, '0')) })()`)
+  check('в тексте — выбранный вопрос и оговорка', text.startsWith('Что скоро понадобится сделать по машине?') && has(text, 'Чего приложение не знает: цена километра'), text.slice(0, 80))
+  check(
+    'в тексте — таблица месяцев: идущий месяц с тратами',
+    has(text, '| месяц | траты всего | топливо |') && has(text, `— идёт, по ${day}.${month} | 2 000 $ | 2 000 $ |`),
+    line(text, 'идёт, по'),
+  )
+  check('в тексте — запись журнала', has(text, `- ${day}.${month}.${year} · Солярис 2 · Заправка · 2 000 $ · пробег 10 000 км`), line(text, 'Заправка ·'))
+  check('удалённой мойки в тексте нет', !has(text, 'Мойка ·'), line(text, 'Мойка ·'))
+
+  await act(`byText('button', 'Квартал')?.click()`)
+  await sleep(300)
+  await waitFor(READY, 'текст за квартал собран')
+  check('период сменился — в шапке данных последние 90 дней', has(await prompt(), 'последние 90 дней'), line(await prompt(), 'Период:'))
+
+  await run('history.back()')
+  await waitFor(HOME_READY, 'главный экран после «Назад» из «Спросить ИИ»')
+  check('«Назад» из «Спросить ИИ» — на главный', (await run('location.hash')) === '#/', await run('location.hash'))
 }
 
 /**
