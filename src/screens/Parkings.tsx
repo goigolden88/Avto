@@ -328,7 +328,7 @@ function StatsBlock({ stats, kind }: { stats: ParkingStats; kind: PlaceKind }) {
 /** Строка — час или день: доли трёх результатов и число отметок. */
 function SharesTable({ rows, kind }: { rows: { key: number; label: string; shares: Shares }[]; kind: PlaceKind }) {
   return (
-    <table className="stats">
+    <table className="stats stats--shares">
       <thead>
         <tr>
           <td />

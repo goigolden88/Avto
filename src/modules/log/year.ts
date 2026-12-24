@@ -19,12 +19,11 @@ import {
   monthPeriod,
   monthsOf,
   plural,
-  yearPeriod,
   type DateStr,
   type MonthStr,
 } from '../../shared/core/dates.ts'
 import { KIND_LABELS } from './entries.ts'
-import { filterEntries } from './filter.ts'
+import { filterEntries, totalsRange } from './filter.ts'
 import { formatMoney, formatNumber, round2 } from './numbers.ts'
 import { odometersOf } from './odometer.ts'
 import { basisText, byTime, changeText, fillsCount, isNumber, kmCostOf, nameKey, perKm, perKmText, sum, type KmCost } from './stats.ts'
@@ -167,7 +166,7 @@ const monthOnly = (month: MonthStr) => monthName(Number(month.slice(5, 7)))
 
 /** `95: 58,20 → 61,40 ₽/л, +5,5 % с марта по ноябрь`. */
 export function literText({ fuel, first, last, change, from, to }: LiterChange, currency: string): string {
-  return `${fuel}: ${literPrice(first)} → ${literPrice(last)} ${currency}/л, ${changeText(change)} с ${monthGenitive(from)} по ${monthOnly(to)}`
+  return `${fuel}: ${literPrice(first)} → ${literPrice(last)} ${currency}/л, ${changeText(change)} с ${monthGenitive(from)} по ${monthOnly(to)}`
 }
 
 /**
@@ -277,13 +276,14 @@ export type YearSum = {
   withDistance: number
 }
 
-function yearSum(entries: readonly Entry[], carId: string | null, year: number): YearSum {
-  const shown = filterEntries(entries, { carId, kind: null, period: { kind: 'year', year } })
+function yearSum(entries: readonly Entry[], carId: string | null, year: number, day: DateStr): YearSum {
+  const range = totalsRange({ kind: 'year', year }, day)
+  const shown = filterEntries(entries, { carId, kind: null, period: { kind: 'year', year } }, range)
   const odometers = odometersOf(entries)
   const carIds = [...new Set(shown.map((entry) => entry.carId))]
   const distances = carIds.flatMap((id) => {
     const own = entries.filter((entry) => !entry.deleted && entry.carId === id)
-    const { distance } = kmCostOf(own, odometers.get(id), yearPeriod(year))
+    const { distance } = kmCostOf(own, odometers.get(id), range)
     return distance === null || distance <= 0 ? [] : [distance]
   })
   return {
@@ -326,17 +326,21 @@ export type YearStats = {
   previous: YearSum | null
 }
 
-/** Итог года по машине из отбора (`null` — все); `day` — сегодня. */
+/**
+ * Итог года по машине из отбора (`null` — все); `day` — сегодня. Идущий год —
+ * по сегодня (`totalsRange`, Р-40); столбцы месяцев — как «Итоги» месяца.
+ */
 export function yearStats(entries: readonly Entry[], carId: string | null, year: number, day: DateStr): YearStats {
-  const shown = filterEntries(entries, { carId, kind: null, period: { kind: 'year', year } })
+  const period = { kind: 'year', year } as const
+  const shown = filterEntries(entries, { carId, kind: null, period }, totalsRange(period, day))
   const fuels = shown.filter((entry) => entry.kind === 'fuel')
-  const previous = yearSum(entries, carId, year - 1)
+  const previous = yearSum(entries, carId, year - 1, day)
   return {
     months: carId === null ? null : monthCosts(entries, carId, year, day),
     liters: litersOf(fuels),
     saving: savingOf(fuels),
     dearest: dearestOf(shown),
-    own: yearSum(entries, carId, year),
+    own: yearSum(entries, carId, year, day),
     previous: previous.records === 0 ? null : previous,
   }
 }

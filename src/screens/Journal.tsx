@@ -31,14 +31,15 @@ import {
   CHEAP_SPAN,
   cheapStations,
   consumptionText,
-  EARLY_TEXT,
   fillsCount,
   fuelNotes,
   fuelNoteText,
+  kmCostNotes,
   perKm,
   perKmText,
   periodStats,
 } from '../modules/log/stats.ts'
+import { ongoingText } from '../modules/log/year.ts'
 import { formatDateLoose, today, type MonthStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { EntryForm } from './EntryForm.tsx'
@@ -196,8 +197,9 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
  * «Итоги» (Р-23): цена километра с основанием и средний расход — по машине
  * на строку, траты по видам — общие; всё по машине и периоду из отбора,
  * вид записи не действует. Цена километра — по отрезку между показаниями
- * одометра (Р-35), рядом его даты. При отборе «Год» — ещё «Год по месяцам»
- * (Р-37). АЗС подешевле — за полгода по всем машинам.
+ * одометра (Р-35), рядом его даты и оговорка о замене щитка. Идущий год — по
+ * сегодня (Р-40). При отборе «Год» — ещё «Год по месяцам» (Р-37). АЗС
+ * подешевле — за полгода по всем машинам.
  * Свёрнутый блок показывает у заголовка сумму за период.
  */
 function Totals({
@@ -214,14 +216,17 @@ function Totals({
   /** Открыть месяц в отборе — тап по столбцу года. */
   onMonth: (month: MonthStr) => void
 }) {
-  const stats = periodStats(entries, filter)
-  const stations = cheapStations(entries, today())
+  const day = today()
+  const stats = periodStats(entries, filter, day)
+  const stations = cheapStations(entries, day)
   const car = filter.carId === null ? 'все машины' : (names.get(filter.carId) ?? MISSING_CAR)
+  const ongoing = filter.period.kind === 'year' ? ongoingText(filter.period.year, day) : ''
 
   return (
     <Fold id="journal:totals" title="Итоги" summary={formatMoney(stats.total, currency)}>
       <p className="muted totals__note">
         {car}, {periodTitle(filter.period)}
+        {ongoing && ` ${ongoing}`}
         {filter.kind !== null && ' — по всем видам: отбор вида на итоги не действует'}
       </p>
 
@@ -239,8 +244,12 @@ function Totals({
                     ? 'мало данных'
                     : `топливо ${perKmText(each.fuelMoney, each.distance, currency)} · всё ${perKmText(each.allMoney, each.distance, currency)}`}
                 </span>
-                <span className="muted">{basisText(each, today())}</span>
-                {each.span?.early && perKm(each.allMoney, each.distance) !== null && <span className="muted">{EARLY_TEXT}</span>}
+                <span className="muted">{basisText(each, day)}</span>
+                {kmCostNotes(each).map((note) => (
+                  <span key={note} className="muted">
+                    {note}
+                  </span>
+                ))}
                 {each.suspects > 0 && <span className="warning">{suspectsText(each.suspects)}</span>}
                 {each.consumption && <span>Средний расход {consumptionText(each.consumption)}</span>}
               </li>
@@ -288,7 +297,7 @@ function Totals({
           stations.map((group) => (
             <div key={group.fuel}>
               <h3 className="totals__head">{group.fuel}</h3>
-              <table className="stats">
+              <table className="stats stats--stations">
                 <tbody>
                   {group.stations.map((station) => (
                     <tr key={station.name}>

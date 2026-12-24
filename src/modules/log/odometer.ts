@@ -170,7 +170,7 @@ export function conflictOf(own: Reading, carId: string, entries: readonly Entry[
 /** Предупреждение под полем пробега; `day` — сегодня: год у дат — только чужой. */
 export function conflictText({ dropped, neighbours }: Conflict, day: DateStr): string {
   const one = neighbours.length === 1
-  const list = neighbours.map((each) => `${readingDay(each.date, day)} — ${formatNumber(each.km)} км`).join(', ')
+  const list = neighbours.map((each) => `${readingDay(each.date, day)} — ${formatNumber(each.km)} км`).join(', ')
   const out =
     dropped === 'own' ? 'не войдёт' : one ? 'не войдёт соседняя запись' : 'не войдут соседние записи'
   return (
@@ -189,6 +189,8 @@ export type PeriodOdometer = {
   segment: Reading[] | null
   /** Пробег по отрезку. Прирост через новый отсчёт не входит. Null — отрезка нет. */
   distance: number | null
+  /** Внутри отрезка — новый отсчёт одометра (заменили щиток). */
+  reset: boolean
   /** Сколько показаний периода взято. */
   taken: number
   /** Сколько показаний периода не взято. */
@@ -197,7 +199,7 @@ export type PeriodOdometer = {
 
 /** Отрезок машины за период, пробег по нему и сколько показаний взято. Null вместо периода — всё время. */
 export function odometerIn(odometer: Odometer | undefined, range: Period | null): PeriodOdometer {
-  if (!odometer) return { segment: null, distance: null, taken: 0, suspects: 0 }
+  if (!odometer) return { segment: null, distance: null, reset: false, taken: 0, suspects: 0 }
   const isInside = (reading: Reading) => range === null || inPeriod(reading.date, range)
   const inside = odometer.taken.filter(isInside)
   const before = range === null ? undefined : odometer.taken.filter((reading) => reading.date < range.from).at(-1)
@@ -206,6 +208,7 @@ export function odometerIn(odometer: Odometer | undefined, range: Period | null)
   return {
     segment,
     distance: segment && distanceOver(segment),
+    reset: segment !== null && sinceReset(segment).length < segment.length,
     taken: inside.length,
     suspects: odometer.all.filter((reading) => odometer.suspects.has(reading.id) && isInside(reading)).length,
   }

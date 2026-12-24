@@ -191,7 +191,7 @@ describe('регулярный срок', () => {
   })
 
   it('срок словами — с повтором', () => {
-    expect(termText(plan('p', { date: '2027-04-20', everyMonths: 6 }))).toBe('срок 20.04.2027 · каждые 6 мес.')
+    expect(termText(plan('p', { date: '2027-04-20', everyMonths: 6 }))).toBe('срок 20.04.2027 · каждые 6 мес.')
   })
 
   it('подсказка пустых «Планов» называет регулярный срок', () => {
@@ -445,7 +445,8 @@ describe('дата по пробегу — Р-36', () => {
   })
 
   it('срок впереди — «через 28 дней» рядом; дальше 90 дней и прошедший — только дата', () => {
-    const term = (date: string, fields: Partial<Plan> = {}) => termText(plan('p', { date, ...fields }), day)
+    const term = (date: string, fields: Partial<Plan> = {}) => plain(termText(plan('p', { date, ...fields }), day))
+    expect(termText(plan('p', { date: '2026-11-15' }), day)).toContain('через 28 дней')
     expect(term(day)).toBe('срок 18.10.2026 · сегодня')
     expect(term('2026-10-19')).toBe('срок 19.10.2026 · завтра')
     expect(term('2026-11-15')).toBe('срок 15.11.2026 · через 28 дней')
@@ -463,7 +464,7 @@ describe('дата по пробегу — Р-36', () => {
       { id: 'car-2', updatedAt: at, name: 'Нива', archived: true },
     ]
     const mileages = mileagesOf(log(STEADY), day)
-    const line = (plans: readonly Plan[]) => aheadLineText(plansAhead(plans, cars, day, mileages), day, mileages)
+    const line = (plans: readonly Plan[]) => plain(aheadLineText(plansAhead(plans, cars, day, mileages), day, mileages))
 
     it('до двух ближайших: срок — точно, по пробегу — примерно', () => {
       const oil = plan('1', { what: 'Масло', odometer: 113_640 })
@@ -576,7 +577,7 @@ describe('напоминание о сроке (Р-39)', () => {
     expect(text([plan('p-1', { what: 'продлить ОСАГО', date: day })])).toEqual({ title: 'Пора: продлить ОСАГО', body: 'Срок 18.10.2026' })
     expect(text([plan('p-1', { what: 'продлить ОСАГО', date: '2026-11-01', everyMonths: 12 })])).toEqual({
       title: 'Через 2 недели: продлить ОСАГО',
-      body: 'Срок 01.11.2026 · каждые 12 мес.',
+      body: 'Срок 01.11.2026 · каждые 12 мес.',
     })
     expect(text([plan('p-1', { date: day, until: '2026-10-31' })])?.body).toBe('С 18.10.2026 по 31.10.2026')
     expect(text([])).toBeNull()
@@ -794,7 +795,7 @@ describe('«Вернуть в планы» (Р-34)', () => {
     ])
     expect(reopenQuestion(done, [done, next], [])).toEqual([
       'Вернуть «заменить колодки» в планы?',
-      'Следующий план, срок 12.04.2027 · каждые 6 мес., удалится: его завело «Сделано».',
+      'Следующий план, срок 12.04.2027 · каждые 6 мес., удалится: его завело «Сделано».',
     ])
   })
 

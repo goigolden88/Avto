@@ -281,7 +281,7 @@ function readEntry(
     if (solution.expectedAmount !== null) {
       note(
         `сумма ${formatMoney(solution.amount, currency)} расходится с «литры × цена» = ` +
-          `${formatMoney(solution.expectedAmount, currency)} больше чем на ${formatNumber(MISMATCH * 100)} % — ` +
+          `${formatMoney(solution.expectedAmount, currency)} больше чем на ${formatNumber(MISMATCH * 100)} % — ` +
           'загрузится как есть',
       )
     }

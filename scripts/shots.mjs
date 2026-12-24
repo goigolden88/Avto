@@ -78,6 +78,8 @@ const SCREENS = [
   { name: 'tripform', path: '/routes', title: 'Маршруты', prepare: () => press('Вписать поездку') },
   { name: 'places', path: '/routes/parkings', title: 'Места' },
   { name: 'place', path: '/routes/parkings', title: 'Места', prepare: () => tapFirst('.parking__open') },
+  // Участок дороги: подписи таблиц длиннее, чем у парковки.
+  { name: 'road', path: '/routes/parkings', title: 'Места', prepare: () => openPlace('перекрёсток') },
   { name: 'placeform', path: '/routes/parkings', title: 'Места', prepare: () => press('Добавить место') },
   { name: 'visitform', path: '/routes/parkings', title: 'Места', prepare: () => press('Отметить') },
   { name: 'plans', path: '/plans', title: 'Планы' },
@@ -93,6 +95,10 @@ const SCREENS = [
   { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true },
   { name: 'longsum', path: '/', title: 'Авто', prepare: addLongSum, last: true },
   { name: 'longyear', path: '/', title: 'Авто', prepare: openLongYear, last: true },
+  // «АЗС подешевле» с названием одним длинным словом.
+  { name: 'longstation', path: '/', title: 'Авто', prepare: addLongStation, last: true },
+  // Замена щитка внутри отрезка: оговорка под ценой километра.
+  { name: 'newdash', path: '/', title: 'Авто', prepare: addNewDash, last: true },
   // «Недавно удалённое»: запись с длинным словом и машина со всеми записями.
   { name: 'deleted', path: '/settings', title: 'Настройки', prepare: openDeleted, last: true },
 ]
@@ -383,14 +389,61 @@ async function addLongSum() {
   await waitFor(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`, 'запись с длинным словом')
 }
 
-/** Отбор «Год» у машины; у одной машины на экране есть график. */
-async function openYear(car) {
+/** Место по названию или его части. */
+async function openPlace(part) {
   await run(`(() => {
-    const select = document.querySelector('[name="filter-car"]');
-    const option = [...select.options].find((each) => each.textContent.trim() === ${JSON.stringify(car)});
+    const place = [...document.querySelectorAll('.parking__open')].find((el) => el.textContent.includes(${JSON.stringify(part)}));
+    if (!place) throw new Error('нет места «' + ${JSON.stringify(part)} + '»');
+    place.click();
+  })()`)
+  await waitFor(`document.querySelector('.stats')`, 'таблицы места')
+  await settle()
+}
+
+const LONG_STATION = 'Газпромнефтьавтозаправка'
+
+/** Заправка на АЗС, чьё название — одно длинное слово; второй вид экрана — запись уже есть. */
+async function addLongStation() {
+  const seen = `[...document.querySelectorAll('.stats td')].some((el) => el.textContent.includes(${JSON.stringify(LONG_STATION)}))`
+  if (await run(seen)) return
+  await press('Добавить запись')
+  await fill('station', LONG_STATION)
+  await fill('liters', '40')
+  await fill('price', '1234,56')
+  await press('Сохранить')
+  await waitFor(seen, 'длинное название в «АЗС подешевле»')
+}
+
+/** Две записи «Нивы» с пробегом нового щитка; второй вид экрана — записи уже есть. */
+async function addNewDash() {
+  await choose('filter-car', 'Нива')
+  if (await run(`document.querySelector('#root').innerText.includes('новый щиток')`)) return
+  for (const km of ['120', '480']) {
+    await press('Добавить запись')
+    await press('Прочее')
+    await choose('car', 'Нива')
+    await fill('what', 'новый щиток')
+    await fill('amount', '500')
+    await fill('odometer', km)
+    await press('Сохранить')
+  }
+  await waitFor(`document.querySelector('#root').innerText.includes('новый щиток')`, 'записи с новым щитком')
+}
+
+/** Выбрать в списке по имени поля — так, чтобы это увидел React. */
+async function choose(name, label) {
+  await run(`(() => {
+    const select = document.querySelector('[name=' + ${JSON.stringify(JSON.stringify(name))} + ']');
+    const option = [...select.options].find((each) => each.textContent.trim() === ${JSON.stringify(label)});
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value);
     select.dispatchEvent(new Event('change', { bubbles: true }));
   })()`)
+  await settle()
+}
+
+/** Отбор «Год» у машины; у одной машины на экране есть график. */
+async function openYear(car) {
+  await choose('filter-car', car)
   await press('Год')
   if (car !== 'Все машины') await waitFor(`document.querySelector('.chart a.chart__col')`, 'столбцы года')
 }

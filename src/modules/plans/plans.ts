@@ -318,11 +318,11 @@ export const ABOUT_FAR_TEXT = 'больше чем через два года'
 
 const DAYS_PER_WEEK = 7
 
-/** До точного срока: «сегодня», «завтра», «через 28 дней». */
+/** До точного срока: «сегодня», «завтра», «через 28 дней» — с неразрывным пробелом после числа. */
 function countdownText(date: DateStr, day: DateStr): string {
   const left = daysBetween(day, date)
   if (left === 0) return 'сегодня'
-  return left === 1 ? 'завтра' : `через ${days(left)}`
+  return left === 1 ? 'завтра' : `через ${left} ${plural(left, ['день', 'дня', 'дней'])}`
 }
 
 /** «в мае», а в другой год — «в феврале 2027». */
@@ -340,7 +340,7 @@ function aboutText(date: DateStr, day: DateStr): string {
   if (left >= ABOUT_SOON_DAYS) return `примерно ${inMonth(date, day)}`
   if (left < DAYS_PER_WEEK) return `примерно ${countdownText(date, day)}`
   const weeks = Math.round(left / DAYS_PER_WEEK)
-  return `примерно через ${weeks === 1 ? 'неделю' : `${weeks} ${plural(weeks, ['неделю', 'недели', 'недель'])}`}`
+  return `примерно через ${weeks === 1 ? 'неделю' : `${weeks} ${plural(weeks, ['неделю', 'недели', 'недель'])}`}`
 }
 
 /**
@@ -356,7 +356,7 @@ export function termText(plan: Plan, day?: DateStr): string {
   if (plan.until !== undefined) return `с ${formatDateLoose(plan.date)} по ${formatDateLoose(plan.until)}${soon}`
   const every = everyOf(plan)
   const term = `срок ${formatDateLoose(plan.date)}${soon}`
-  return every === undefined ? term : `${term} · каждые ${every} мес.`
+  return every === undefined ? term : `${term} · каждые ${every} мес.`
 }
 
 // ─── «Что впереди» ─────────────────────────────────────────────────────────

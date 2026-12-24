@@ -192,7 +192,7 @@ describe('строки машины', () => {
     const typo = summary({ ...DATA, entries }, DAY)
     for (const [index, month] of [[2, '2026-09'], [3, '2026-10']] as const) {
       const metrics = metricsOf(typo, index)
-      const totals = periodStats(entries, { ...ALL, period: { kind: 'month', month } }).cars[0]!
+      const totals = periodStats(entries, { ...ALL, period: { kind: 'month', month } }, DAY).cars[0]!
       expect(row(metrics, 'car.C1.km')?.value).toEqual({ n: totals.distance, unit: 'km' })
       const cost = perKm(totals.allMoney, totals.distance)!
       expect(row(metrics, 'car.C1.kmCost')?.value).toEqual({ money: Math.round(cost * 100), currency: 'RUB' })

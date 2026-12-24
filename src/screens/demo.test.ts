@@ -147,7 +147,7 @@ describe.each(DAYS)('демо от %s', (day) => {
   })
 
   it('каждодневная за текущий месяц: цена километра, расход и траты — и 1-го числа', () => {
-    const stats = periodStats(entries, filter(daily?.id ?? null, 'month'))
+    const stats = periodStats(entries, filter(daily?.id ?? null, 'month'), day)
     const car = stats.cars[0]
     expect(car?.distance ?? 0).toBeGreaterThan(0)
     expect(perKm(car?.fuelMoney ?? 0, car?.distance ?? null)).not.toBeNull()
@@ -157,10 +157,10 @@ describe.each(DAYS)('демо от %s', (day) => {
   })
 
   it('редкая: средней строки расхода нет, цена километра считается', () => {
-    const all = periodStats(entries, filter(rare?.id ?? null, 'all')).cars[0]
+    const all = periodStats(entries, filter(rare?.id ?? null, 'all'), day).cars[0]
     expect(all).toBeDefined()
     for (const kind of ['all', 'month'] as const) {
-      const car = periodStats(entries, filter(rare?.id ?? null, kind)).cars[0]
+      const car = periodStats(entries, filter(rare?.id ?? null, kind), day).cars[0]
       // Месяц у редкой бывает пуст — 1-го числа она ещё не ездила; тогда считать нечего.
       if (!car) continue
       expect(car.consumption).toBeNull()
@@ -348,7 +348,7 @@ describe.each(DAYS)('демо от %s', (day) => {
 
     it('на «Главной» демо — строка «пора» и «Что впереди»', () => {
       expect(dueCount(data.plans, day, mileages)).toBe(2)
-      expect(aheadLineText(plansAhead(data.plans, data.cars, day, mileages), day, mileages)).toBe('Что впереди: продлить ОСАГО — через 30 дней')
+      expect(aheadLineText(plansAhead(data.plans, data.cars, day, mileages), day, mileages)).toBe('Что впереди: продлить ОСАГО — через 30 дней')
     })
 
     it('сделанный ссылается на ремонт журнала своей машины, дата — его', () => {
@@ -373,7 +373,7 @@ describe.each(DAYS)('демо от %s', (day) => {
 
   // 1 января год — это один день; ремонт и штрафы — за полтора месяца до входа.
   it.runIf(dayOfYear(day) > 45)('за год: траты по всем видам журнала, у машины есть запись без пробега', () => {
-    const stats = periodStats(entries, filter(null, 'year'))
+    const stats = periodStats(entries, filter(null, 'year'), day)
     expect(stats.kinds.map((each) => each.kind)).toEqual(expect.arrayContaining(['fuel', 'wash', 'repair', 'fine']))
     expect(stats.cars.some((car) => car.withOdometer < car.records)).toBe(true)
   })
