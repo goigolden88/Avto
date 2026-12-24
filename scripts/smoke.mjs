@@ -3250,7 +3250,7 @@ async function askScenario() {
     has(text, '| месяц | траты всего | топливо |') && has(text, `— идёт, по ${day}.${month} | 2 000 $ | 2 000 $ |`),
     line(text, 'идёт, по'),
   )
-  check('в тексте — запись журнала', has(text, `- ${day}.${month}.${year} · Солярис 2 · Заправка · 2 000 $ · пробег 10 000 км`), line(text, 'Заправка ·'))
+  check('в тексте — запись журнала', has(text, `- ${day}.${month}.${year} · Солярис 2 · Заправка · 2 000 $ · пробег 10 000 км`), line(text, 'Солярис 2 · Заправка'))
   check('удалённой мойки в тексте нет', !has(text, 'Мойка ·'), line(text, 'Мойка ·'))
 
   await act(`byText('button', 'Квартал')?.click()`)
