@@ -10,6 +10,7 @@ import {
   aheadLineText,
   buildPlan,
   carLabel,
+  checkLineText,
   completePlan,
   doneDayError,
   doneDraft,
@@ -25,6 +26,7 @@ import {
   planDraftOf,
   plansAhead,
   planState,
+  plansToCheck,
   reopenPlan,
   reopenQuestion,
   STATE_LABELS,
@@ -38,6 +40,7 @@ import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useToday } from '../shared/ui/useToday.ts'
 import { EntryForm } from './EntryForm.tsx'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { usePlans } from './usePlans.ts'
@@ -134,7 +137,7 @@ function Overview({
   open: (mode: Mode) => void
 }) {
   const { cars, entries } = log
-  const day = today()
+  const day = useToday()
   const active = activeCars(cars)
   const mileages = mileagesOf(entries, day)
   const list = listPlans(plans, day, mileages)
@@ -281,22 +284,25 @@ function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<un
 }
 
 /**
- * Планы на «Главной»: у скольких пришёл срок или пробег, и под этим — «Что
- * впереди» (Р-36). Нет ни того, ни другого — ничего; журнал или планы ещё не
- * прочитаны — тоже: строка появляется сразу целиком. Нажимается вся.
+ * Планы на «Главной»: у скольких пришёл срок или пробег, под этим — у каких
+ * проверить одометр (Р-42) и «Что впереди» (Р-36). Нет ничего из трёх — нет и
+ * блока; журнал или планы ещё не прочитаны — тоже: он появляется сразу
+ * целиком. Нажимается весь.
  */
 export function PlansLine({ log }: { log: LogData | null }) {
   const { plans } = usePlans()
+  const day = useToday()
   if (!plans || !log) return null
-  const day = today()
   const mileages = mileagesOf(log.entries, day)
   const count = dueCount(plans, day, mileages)
+  const check = checkLineText(plansToCheck(plans, log.cars, day, mileages))
   const ahead = aheadLineText(plansAhead(plans, log.cars, day, mileages), day, mileages)
-  if (count === 0 && !ahead) return null
+  if (count === 0 && !check && !ahead) return null
   return (
     <Link className="block panel timer-line plans-line" to="/plans">
       <span className="plans-line__text">
         {count > 0 && <span>{dueLineText(count)}</span>}
+        {check && <span>{check}</span>}
         {ahead && <span>{ahead}</span>}
       </span>
       <span className="link-btn">На «Планы»</span>

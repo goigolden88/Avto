@@ -19,9 +19,10 @@ import {
   yearSumText,
   type MonthCost,
 } from '../modules/log/year.ts'
-import { formatDateLoose, isMonthStr, MONTHS_SHORT, today, type MonthStr } from '../shared/core/dates.ts'
+import { formatDateLoose, isMonthStr, MONTHS_SHORT, type MonthStr } from '../shared/core/dates.ts'
 import { BarChart } from '../shared/ui/BarChart.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { useToday } from '../shared/ui/useToday.ts'
 
 /** Адрес столбца: тап по нему перехватывается, месяц берётся отсюда. */
 const MONTH_HREF = '#/?month='
@@ -51,7 +52,7 @@ export function YearTotals({
   /** Тап по столбцу: открыть этот месяц в отборе. */
   onMonth: (month: MonthStr) => void
 }) {
-  const day = today()
+  const day = useToday()
   const { months, liters, saving, dearest, own, previous } = yearStats(entries, carId, year, day)
   const ongoing = ongoingText(year, day)
   const skipped = litersSkippedText(liters)
