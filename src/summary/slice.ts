@@ -6,8 +6,9 @@
  * видам, число штрафов и ремонтов, пробег и цена километра. Пробег и цена
  * километра — той же функцией, что «Итоги» (Р-23, Р-35, `kmCostOf`): по
  * отрезку между показаниями одометра, а не по дням отрезка ядра. «Требует
- * внимания» — неоплаченные штрафы по всем машинам одним пунктом. Планы
- * вперёд — `ahead.ts` (Р-44).
+ * внимания» — неоплаченные штрафы по всем машинам одним пунктом и планы, у
+ * которых «пора», вторым: число, без названий (Р-45). Планы вперёд —
+ * `ahead.ts` (Р-44).
  *
  * Читает только синхронизируемое: машины, журнал, планы и общие настройки
  * (валюта). `settings` устройства — главная машина — сюда не попадает (Я-16
@@ -20,12 +21,14 @@
  * Чистая функция, без React и без базы.
  */
 
-import type { Car, Entry, EntryKind, StoreRecord } from '../app/model.ts'
-import { NO_NAME } from '../modules/log/cars.ts'
+import type { Car, Entry, EntryKind, Plan, StoreRecord } from '../app/model.ts'
+import { activeCars, NO_NAME } from '../modules/log/cars.ts'
 import { KINDS, KIND_LABELS } from '../modules/log/entries.ts'
 import { round2 } from '../modules/log/numbers.ts'
 import { odometersOf, type Odometer } from '../modules/log/odometer.ts'
+import { mileagesOf } from '../modules/log/pace.ts'
 import { kmCostOf, spanText, sum, type KmCost } from '../modules/log/stats.ts'
+import { isDue, planState, STATE_LABELS } from '../modules/plans/plans.ts'
 import { readCurrency } from '../modules/prefs/prefs.ts'
 import { inPeriod, plural, type DateStr } from '../shared/core/dates.ts'
 import {
@@ -177,8 +180,8 @@ function periodSummary(
 
 // ─── Срез ──────────────────────────────────────────────────────────────────
 
-/** «Требует внимания»: неоплаченные штрафы по всем машинам. Нет таких — пункта нет. */
-function attentionOf(entries: readonly Entry[], day: DateStr): Attention[] {
+/** Неоплаченные штрафы по всем машинам. Нет таких — пункта нет. */
+function finesUnpaid(entries: readonly Entry[], day: DateStr): Attention[] {
   const fines = entries.filter((entry) => entry.kind === 'fine')
   const unpaid = fines.filter((entry) => entry.paid === false).length
   if (unpaid === 0) return []
@@ -190,6 +193,29 @@ function attentionOf(entries: readonly Entry[], day: DateStr): Attention[] {
       day,
       link: '/',
       basis: `не оплачено ${unpaid} из ${fines.length} ${plural(fines.length, ['штрафа', 'штрафов', 'штрафов'])} журнала, по всем машинам`,
+    },
+  ]
+}
+
+/**
+ * Планы машин не в архиве, у которых пришёл срок или пробег по журналу, —
+ * правилом «Главной» (`isDue`), одним числом (Р-45). Названий, машин и заметок
+ * нет: пункт читают и соседи, и бот. Нет таких — пункта нет.
+ */
+function plansDue(cars: readonly Car[], entries: readonly Entry[], plans: readonly Plan[], day: DateStr): Attention[] {
+  const active = new Set(activeCars(cars).map((car) => car.id))
+  const mileages = mileagesOf(entries, day)
+  const due = plans.filter((plan) => !plan.deleted && active.has(plan.carId) && isDue(plan, day, mileages))
+  if (due.length === 0) return []
+  const overdue = due.filter((plan) => planState(plan, day, mileages) === 'overdue').length
+  return [
+    {
+      key: 'plans.due',
+      label: `Планы машин: ${STATE_LABELS.due}`,
+      count: due.length,
+      day,
+      link: '/plans',
+      basis: `${STATE_LABELS.due} ${due.length}${overdue > 0 ? `, из них ${STATE_LABELS.overdue} ${overdue}` : ''}`,
     },
   ]
 }
@@ -208,7 +234,8 @@ export function summary(data: SliceData, day: DateStr): SummaryBody {
 
   return {
     periods: summaryPeriods(day).map((period) => periodSummary(period, cars, entries, odometers, day, money)),
-    attention: attentionOf(entries, day),
+    // Штрафы первыми: «Рядом» соседей показывает один пункт — первый.
+    attention: [...finesUnpaid(entries, day), ...plansDue(cars, entries, data.plans, day)],
     ahead: plansForLine({ cars, entries, plans: data.plans }, day),
   }
 }

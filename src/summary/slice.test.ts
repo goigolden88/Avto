@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { config } from '../app/config.ts'
 import type { Car, Entry, Plan, Prefs } from '../app/model.ts'
 import { ALL } from '../modules/log/filter.ts'
+import { mileagesOf } from '../modules/log/pace.ts'
 import { periodStats, perKm } from '../modules/log/stats.ts'
+import { plansToCheck } from '../modules/plans/plans.ts'
 import { demoData } from '../screens/demo.ts'
 import { addDays, type DateStr } from '../shared/core/dates.ts'
 import { buildSummary, checkSummary, UNKNOWN, type Metric, type SummaryBody } from '../shared/core/summary.ts'
@@ -11,7 +13,8 @@ import { CURRENCY_CODES, currencyCode, NO_CURRENCY, summary, type SliceData } fr
 /**
  * Срез итогов «Авто» (Р-27, Я-48 «FamilyCore»): отрезки, строки по машинам,
  * пробег правилом «Итогов» (Р-23), деньги в копейках с кодом валюты,
- * неоплаченные штрафы — во «внимание», и форма — по проверке ядра.
+ * неоплаченные штрафы и наступившие планы (Р-45) — во «внимание», и форма — по
+ * проверке ядра.
  */
 
 const at = '2026-10-18T10:00:00.000Z'
@@ -251,7 +254,7 @@ describe('валюта', () => {
 
 describe('требует внимания', () => {
   it('неоплаченные штрафы живых машин — одним пунктом, без имени машины', () => {
-    expect(summary(DATA, DAY).attention).toEqual([
+    expect(summary({ ...DATA, plans: [] }, DAY).attention).toEqual([
       {
         key: 'fines.unpaid',
         label: 'Штрафы не оплачены',
@@ -265,9 +268,92 @@ describe('требует внимания', () => {
 
   it('оплачены все — пункта нет; штраф без отметки «оплачен» неоплаченным не считается', () => {
     const paid = ENTRIES.filter((each) => each.paid !== false)
-    expect(summary({ ...DATA, entries: paid }, DAY).attention).toEqual([])
+    expect(summary({ ...DATA, plans: [], entries: paid }, DAY).attention).toEqual([])
     const unmarked = entry('X', 'C1', { kind: 'fine', amount: 500 })
-    expect(summary({ ...DATA, entries: [...paid, unmarked] }, DAY).attention).toEqual([])
+    expect(summary({ ...DATA, plans: [], entries: [...paid, unmarked] }, DAY).attention).toEqual([])
+  })
+})
+
+describe('планы, у которых «пора», — во «внимании» (Р-45)', () => {
+  /** Показания раз в 30 дней, последнее — в день расчёта: 10 000 км, 50 км в день. */
+  const LOG = [0, 1, 2, 3].map((step) => entry(`L${step}`, 'C1', { date: addDays(DAY, (step - 3) * 30), odometer: 5500 + step * 1500 }))
+
+  const plan = (id: string, fields: Partial<Plan>): Plan => ({ id, updatedAt: at, carId: 'C1', what: `Дело ${id}`, ...fields })
+
+  const checked = (plans: Plan[], entries: Entry[] = LOG) => {
+    const data = { ...DATA, entries, plans }
+    return checkSummary(buildSummary(summary(data, DAY), data, DAY))
+  }
+  const dueOf = (plans: Plan[], entries?: Entry[]) => checked(plans, entries).attention.find((item) => item.key === 'plans.due')
+
+  const TODAY = plan('today', { date: DAY })
+  const YESTERDAY = plan('yesterday', { date: addDays(DAY, -1), note: 'скидка у Петровича' })
+  const TOMORROW = plan('tomorrow', { date: addDays(DAY, 1) })
+
+  it('срок сегодня и вчера — одним числом, завтра — нет', () => {
+    expect(checked([TODAY, YESTERDAY, TOMORROW]).attention).toEqual([
+      { key: 'plans.due', label: 'Планы машин: пора', count: 2, day: DAY, link: '/plans', basis: 'пора 2, из них просрочено 1' },
+    ])
+  })
+
+  it('просроченных нет — основание без хвоста; впереди всё — пункта нет', () => {
+    expect(dueOf([TODAY])).toMatchObject({ count: 1, basis: 'пора 1' })
+    expect(dueOf([TOMORROW])).toBeUndefined()
+    expect(dueOf([])).toBeUndefined()
+  })
+
+  it('пробег по журналу дошёл — идёт; дошёл только расчёт — нет', () => {
+    expect(dueOf([plan('km', { odometer: 10_000 })])).toMatchObject({ count: 1, basis: 'пора 1' })
+    // Последнее показание — 8 500 за 30 дней до дня расчёта: по темпу уже 10 000, в журнале — нет.
+    const passed = plan('passed', { odometer: 9000 })
+    const stale = [entry('L', 'C1', { date: addDays(DAY, -120), odometer: 4000 }), ...LOG.slice(0, 3)]
+    const data = { cars: CARS, entries: stale, plans: [passed] }
+    expect(plansToCheck(data.plans, data.cars, DAY, mileagesOf(stale, DAY))).toEqual([passed])
+    expect(dueOf([passed], stale)).toBeUndefined()
+  })
+
+  it('архив, удалённая машина, машины нет, удалённый и сделанный план — не считаются', () => {
+    const silent = [
+      plan('a', { date: DAY, carId: 'C3' }),
+      plan('b', { date: DAY, carId: 'C4' }),
+      plan('c', { date: DAY, carId: 'C9' }),
+      plan('d', { date: DAY, deleted: true }),
+      plan('e', { date: DAY, doneDate: DAY }),
+    ]
+    expect(dueOf(silent)).toBeUndefined()
+    expect(dueOf([...silent, TODAY])).toMatchObject({ count: 1 })
+  })
+
+  it('оба пункта сразу — штрафы первыми', () => {
+    expect(checked([TODAY], ENTRIES).attention.map((item) => item.key)).toEqual(['fines.unpaid', 'plans.due'])
+  })
+
+  it('ни названия плана, ни машины, ни заметки в пункте нет', () => {
+    const text = JSON.stringify(dueOf([TODAY, YESTERDAY]))
+    for (const secret of ['Дело', 'Солярис', 'Петрович']) expect(text).not.toContain(secret)
+  })
+
+  it('один план не виден дважды: «пора» — нет в «вперёд», и наоборот', () => {
+    const plans = [
+      TODAY,
+      YESTERDAY,
+      TOMORROW,
+      plan('range', { date: addDays(DAY, -3), until: addDays(DAY, 3) }),
+      plan('reached', { odometer: 9500, date: addDays(DAY, 20) }),
+      plan('far', { odometer: 12_000 }),
+    ]
+    const seen = plans.map((each) => {
+      const { attention, ahead } = checked([each])
+      return [each.id, attention.length, ahead?.items.length]
+    })
+    expect(seen).toEqual([
+      ['today', 1, 0],
+      ['yesterday', 1, 0],
+      ['tomorrow', 0, 1],
+      ['range', 1, 0],
+      ['reached', 1, 0],
+      ['far', 0, 1],
+    ])
   })
 })
 
@@ -320,8 +406,9 @@ describe('форма — по проверке ядра', () => {
     if (!make) throw new Error('summary в конфиге не задан')
     const result = checkSummary(buildSummary(make(data, day), data, day))
     expect(result.periods).toHaveLength(4)
-    // В демо — неоплаченный штраф.
-    expect(result.attention.map((item) => item.key)).toEqual(['fines.unpaid'])
+    // В демо — неоплаченный штраф, просроченный план и «с… по…», который идёт.
+    expect(result.attention.map((item) => item.key)).toEqual(['fines.unpaid', 'plans.due'])
+    expect(result.attention[1]?.basis).toBe('пора 2, из них просрочено 1')
     // Страховка — через месяц, днём; машин в демо две — с именем.
     const insurance = result.ahead?.items.find((item) => item.name.startsWith('продлить ОСАГО · '))
     expect(insurance?.when).toBe(addDays(day, 30))
