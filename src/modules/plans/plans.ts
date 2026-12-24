@@ -1,7 +1,7 @@
 /**
  * Планы ремонта и ТО по машине (Р-28): форма плана, пришёл ли срок,
- * порядок списка, примерная дата по пробегу (Р-36), что впереди
- * и «Сделано» — записью журнала или без траты, — и обратный ход, «Вернуть в
+ * порядок списка, примерная дата по пробегу (Р-36), что впереди, у чего
+ * проверить одометр (Р-42) и «Сделано» — записью журнала или без траты, — и обратный ход, «Вернуть в
  * планы» (Р-34).
  *
  * Срок — дата, «с… по…», регулярный или без срока. Пришёл, когда дата (у
@@ -359,7 +359,7 @@ export function termText(plan: Plan, day?: DateStr): string {
   return every === undefined ? term : `${term} · каждые ${every} мес.`
 }
 
-// ─── «Что впереди» ─────────────────────────────────────────────────────────
+// ─── «Проверьте одометр» и «Что впереди» ───────────────────────────────────
 
 /** На сколько дней вперёд смотрит «Главная» и сколько планов называет. */
 export const AHEAD_DAYS = 30
@@ -367,30 +367,80 @@ export const AHEAD_MAX = 2
 
 export const AHEAD_TITLE = 'Что впереди'
 
+/** Сколько планов назвать в «Проверьте одометр», остальные — «и ещё N». */
+export const CHECK_MAX = 2
+
+export const CHECK_TITLE = 'Проверьте одометр'
+
+/** Почему просим проверить одометр. */
+export const PASSED_TEXT = 'по расчёту уже проехали'
+
+/**
+ * Планы для строк «Главной» под «пора»: ни срок, ни пробег по журналу ещё не
+ * пришли. Те, у которых «пора», — в своей строке; машины в архиве — ни в одной.
+ */
+function plansLater(plans: readonly Plan[], cars: readonly Car[], day: DateStr, mileages: Mileages): Plan[] {
+  const archived = new Set(cars.filter((car) => car.archived).map((car) => car.id))
+  return plans.filter((plan) => !plan.deleted && !archived.has(plan.carId) && planState(plan, day, mileages) === 'later')
+}
+
+/** Ориентир по расчёту уже проехали, а в журнале такого пробега ещё нет: день, когда проехали. Иначе null. */
+function passedOn(plan: Plan, day: DateStr, mileages: Mileages): DateStr | null {
+  const about = odometerDate(plan, mileages.get(plan.carId))
+  return about !== null && about <= day ? about : null
+}
+
+/**
+ * Планы, у которых пора проверить одометр (Р-42): по расчёту до ориентира уже
+ * доехали, а «пора» — только по пробегу из журнала (Р-36). Раньше проехали —
+ * раньше в строке.
+ */
+export function plansToCheck(plans: readonly Plan[], cars: readonly Car[], day: DateStr, mileages: Mileages): Plan[] {
+  return plansLater(plans, cars, day, mileages)
+    .filter((plan) => passedOn(plan, day, mileages) !== null)
+    .sort(byDate((plan) => passedOn(plan, day, mileages) ?? ''))
+}
+
+/**
+ * «Проверьте одометр: Масло · Свечи и ещё 2 — по расчёту уже проехали»: до
+ * `CHECK_MAX` названий, причина одна на всех. Планов нет — пусто.
+ */
+export function checkLineText(plans: readonly Plan[]): string {
+  if (plans.length === 0) return ''
+  const shown = plans.slice(0, CHECK_MAX)
+  const rest = plans.length > shown.length ? ` и ещё ${plans.length - shown.length}` : ''
+  return `${CHECK_TITLE}: ${shown.map((plan) => plan.what).join(' · ')}${rest} — ${PASSED_TEXT}`
+}
+
+/**
+ * Ближайший день плана, который ещё не наступил. Ориентир по расчёту уже
+ * проехали — остаётся срок: прошедший расчёт его не закрывает (Р-42).
+ */
+function aheadWhen(plan: Plan, day: DateStr, mileages: Mileages): When | null {
+  const mileage = passedOn(plan, day, mileages) === null ? mileages.get(plan.carId) : undefined
+  return whenOf(plan, mileage)
+}
+
 /**
  * Ближайшие планы для «Главной»: до `AHEAD_MAX` на `AHEAD_DAYS` дней вперёд, по
- * сроку или расчётной дате. Те, у которых уже «пора», — в своей строке, здесь
- * их нет; машина в архиве — тоже. По расчёту уже проехали, а в журнале ещё
- * нет — план здесь: иначе он пропал бы с «Главной» до следующей заправки.
+ * сроку или расчётной дате, чей день ещё не наступил.
  */
 export function plansAhead(plans: readonly Plan[], cars: readonly Car[], day: DateStr, mileages: Mileages): Plan[] {
-  const archived = new Set(cars.filter((car) => car.archived).map((car) => car.id))
-  return listPlans(plans, day, mileages)
-    .open.filter((plan) => {
-      if (archived.has(plan.carId) || planState(plan, day, mileages) !== 'later') return false
-      const when = whenOf(plan, mileages.get(plan.carId))
+  return plansLater(plans, cars, day, mileages)
+    .filter((plan) => {
+      const when = aheadWhen(plan, day, mileages)
       return when !== null && daysBetween(day, when.date) <= AHEAD_DAYS
     })
+    .sort(byDate((plan) => aheadWhen(plan, day, mileages)?.date ?? ''))
     .slice(0, AHEAD_MAX)
 }
 
 /** «Что впереди: ОСАГО — через 12 дней · Масло — примерно через 3 недели». Планов нет — пусто. */
 export function aheadLineText(plans: readonly Plan[], day: DateStr, mileages: Mileages): string {
   const items = plans.flatMap((plan) => {
-    const when = whenOf(plan, mileages.get(plan.carId))
+    const when = aheadWhen(plan, day, mileages)
     if (!when) return []
-    const text = when.about ? aboutText(when.date, day) || 'по расчёту уже, проверьте одометр' : countdownText(when.date, day)
-    return [`${plan.what} — ${text}`]
+    return [`${plan.what} — ${when.about ? aboutText(when.date, day) : countdownText(when.date, day)}`]
   })
   return items.length === 0 ? '' : `${AHEAD_TITLE}: ${items.join(' · ')}`
 }

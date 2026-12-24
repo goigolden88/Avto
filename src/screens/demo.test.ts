@@ -9,7 +9,7 @@ import { MIN_MONTHS, pricedMonths, yearStats } from '../modules/log/year.ts'
 import { kindOf } from '../modules/parking/kinds.ts'
 import { parkingsByCity, visitsOf } from '../modules/parking/parkings.ts'
 import { parkingStats, percent } from '../modules/parking/stats.ts'
-import { aheadLineText, dueCount, listPlans, odometerDate, plansAhead, planState, termOf } from '../modules/plans/plans.ts'
+import { aheadLineText, dueCount, listPlans, odometerDate, plansAhead, planState, plansToCheck, termOf } from '../modules/plans/plans.ts'
 import { readCurrency } from '../modules/prefs/prefs.ts'
 import { rankRoutes } from '../modules/routes/compare.ts'
 import { pairsOf } from '../modules/routes/routes.ts'
@@ -348,6 +348,7 @@ describe.each(DAYS)('демо от %s', (day) => {
 
     it('на «Главной» демо — строка «пора» и «Что впереди»', () => {
       expect(dueCount(data.plans, day, mileages)).toBe(2)
+      expect(plansToCheck(data.plans, data.cars, day, mileages)).toEqual([])
       expect(aheadLineText(plansAhead(data.plans, data.cars, day, mileages), day, mileages)).toBe('Что впереди: продлить ОСАГО — через 30 дней')
     })
 

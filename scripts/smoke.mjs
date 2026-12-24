@@ -1816,7 +1816,8 @@ async function parkingsScenario() {
  * Планы (#34, Р-28): третья вкладка, подсказка на пустой, план с машиной
  * по умолчанию, «по» раньше «с» — не сохранить, порядок и пометки, ориентир
  * по пробегу с последним пробегом журнала, строка «пора» и «Что впереди» на
- * «Главной», расчётная дата и «пора по пробегу» (#61, Р-36),
+ * «Главной», расчётная дата и «пора по пробегу» (#61, Р-36), «Проверьте
+ * одометр» и смена дня на открытом экране (#79, Р-42),
  * правка и удаление, «Сделано» с отменой и с сохранением, свёрнутое
  * «Сделано» помнится. Машина к этому моменту одна — «Солярис 2», в журнале
  * одна заправка сегодня с пробегом 10 000 км. Записи из «Сделано»
@@ -2018,6 +2019,58 @@ async function plansScenario() {
   )
   const soonLine = await homeLine()
   check('на «Главной» — примерная дата ближайшим', has(soonLine, 'Что впереди: сменить свечи — примерно через неделю · ТО-2 — через 30 дней'), flat(soonLine))
+
+  // ─ Полночь (#79): экран открыт, день сменился — он пересчитывается сам. Завтра
+  // план «заменить фильтр» по расчёту уже проехан (Р-42): просьба проверить
+  // одометр — своей строкой, а два ближайших плана — на месте.
+  await go('/plans')
+  await waitFor(READY, '«Планы» перед сменой дня')
+  await addPlan({ what: 'заменить фильтр', odometer: '10 010' })
+  const eveLine = await homeLine()
+  check(
+    'до полуночи — план на завтра в «Что впереди», одометр проверять не просят',
+    has(eveLine, 'Что впереди: заменить фильтр — примерно завтра · сменить свечи — примерно через неделю') && !has(eveLine, 'Проверьте одометр'),
+    flat(eveLine),
+  )
+  /** Часы страницы — на `days` суток вперёд, и сигнал, что приложение снова на виду; 0 — как были. */
+  const shiftClock = async (days) => {
+    await run(`(() => {
+      const Real = globalThis.RealDate ?? Date
+      globalThis.RealDate = Real
+      const now = () => Real.now() + ${days} * 86400000
+      globalThis.Date = ${days} === 0 ? Real : class extends Real {
+        constructor(...args) { super(...(args.length > 0 ? args : [now()])) }
+        static now() { return now() }
+      }
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+    await sleep(500)
+  }
+  await shiftClock(1)
+  const nextLine = plainSpaces(await run(`document.querySelector('.plans-line')?.innerText ?? ''`))
+  check(
+    'день сменился — «Проверьте одометр» и два ближайших плана видны вместе, экран пересчитался сам',
+    has(nextLine, 'Планы: пора — 2') &&
+      has(nextLine, 'Проверьте одометр: заменить фильтр — по расчёту уже проехали') &&
+      has(nextLine, 'Что впереди: сменить свечи — примерно через неделю · ТО-2 — через 29 дней'),
+    flat(nextLine),
+  )
+  await shiftClock(0)
+  await go('/plans')
+  await waitFor(READY, '«Планы» до смены дня')
+  await shiftClock(1)
+  const nextService = await rowText('ТО-2')
+  const nextFilter = await rowText('заменить фильтр')
+  check(
+    'на «Планах» день сменился сам: срок — «через 29 дней», у ориентира — «проверьте одометр»',
+    has(nextService, 'через 29 дней') && has(nextFilter, 'по расчёту — уже, проверьте одометр'),
+    `${flat(nextService)}; ${flat(nextFilter)}`,
+  )
+  await shiftClock(0)
+  await openPlan('заменить фильтр')
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+  await homeLine()
 
   await tap('Добавить запись')
   await tap('Мойка', 300)

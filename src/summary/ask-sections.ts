@@ -20,7 +20,7 @@ import { sortCars } from '../modules/log/cars.ts'
 import { entryDetails, KIND_LABELS, sortEntries } from '../modules/log/entries.ts'
 import { formatMoney, formatNumber } from '../modules/log/numbers.ts'
 import { odometersOf, readingDay, SUSPECT_TEXT, suspectsText } from '../modules/log/odometer.ts'
-import { mileagesOf, PACE_NEED_TEXT, PACE_WHY, paceText, type Mileage } from '../modules/log/pace.ts'
+import { mileagesOf, PACE_FLAT_TEXT, PACE_NEED_TEXT, PACE_WHY, paceText, type Mileage } from '../modules/log/pace.ts'
 import {
   basisText,
   CHEAP_SPAN,
@@ -96,8 +96,9 @@ function mileageParts(mileage: Mileage | undefined, day: DateStr): string[] {
   const { last, pace, why } = mileage
   const known = `последний пробег ${formatNumber(last.km, 0)} км (${readingDay(last.date, day)})`
   if (pace) return [known, `темп — ${paceText(pace, day)}`]
-  // «Дата появится…» из `PACE_WHY` — о плане; у машины — сразу, чего не хватает.
-  return [known, `темпа нет: ${why === 'few' ? `нужно ${PACE_NEED_TEXT}` : PACE_WHY[why]}`]
+  // «Дата появится…» и «даты нет» из `PACE_WHY` — о плане; у машины — сразу, чего не хватает.
+  const reasons = { few: `нужно ${PACE_NEED_TEXT}`, flat: PACE_FLAT_TEXT, stale: PACE_WHY.stale }
+  return [known, `темпа нет: ${reasons[why]}`]
 }
 
 function carLine(carId: string, cars: readonly Car[], mileages: Mileages, day: DateStr): string {

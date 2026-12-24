@@ -42,6 +42,7 @@ import {
 import { ongoingText } from '../modules/log/year.ts'
 import { formatDateLoose, today, type MonthStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { useToday } from '../shared/ui/useToday.ts'
 import { EntryForm } from './EntryForm.tsx'
 import type { LogData } from './useLog.ts'
 import { YearTotals } from './YearTotals.tsx'
@@ -216,7 +217,7 @@ function Totals({
   /** Открыть месяц в отборе — тап по столбцу года. */
   onMonth: (month: MonthStr) => void
 }) {
-  const day = today()
+  const day = useToday()
   const stats = periodStats(entries, filter, day)
   const stations = cheapStations(entries, day)
   const car = filter.carId === null ? 'все машины' : (names.get(filter.carId) ?? MISSING_CAR)

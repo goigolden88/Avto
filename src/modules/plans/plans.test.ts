@@ -7,6 +7,7 @@ import {
   addMonthsToDay,
   buildPlan,
   carLabel,
+  checkLineText,
   completePlan,
   daysOfRing,
   DONE_DAY_FUTURE,
@@ -35,6 +36,7 @@ import {
   planDraftOf,
   plansAhead,
   planState,
+  plansToCheck,
   plansToRemind,
   remindDays,
   remindText,
@@ -458,19 +460,21 @@ describe('дата по пробегу — Р-36', () => {
     expect(term('вчера')).toBe('срок вчера')
   })
 
-  describe('«Что впереди»', () => {
+  describe('«Что впереди» и «Проверьте одометр»', () => {
     const cars: Car[] = [
       { id: 'car-1', updatedAt: at, name: 'Солярис' },
       { id: 'car-2', updatedAt: at, name: 'Нива', archived: true },
     ]
     const mileages = mileagesOf(log(STEADY), day)
     const line = (plans: readonly Plan[]) => plain(aheadLineText(plansAhead(plans, cars, day, mileages), day, mileages))
+    const checks = (plans: readonly Plan[]) => checkLineText(plansToCheck(plans, cars, day, mileages))
+    const oil = plan('1', { what: 'Масло', odometer: 112_500 })
+    const policy = plan('8', { what: 'ОСАГО', date: '2026-10-30' })
+    const service = plan('9', { what: 'ТО-2', odometer: 113_640 })
 
     it('до двух ближайших: срок — точно, по пробегу — примерно', () => {
-      const oil = plan('1', { what: 'Масло', odometer: 113_640 })
-      const policy = plan('2', { what: 'ОСАГО', date: '2026-10-30' })
       const later = plan('3', { what: 'ТО', date: '2026-11-17' })
-      expect(line([oil, later, policy])).toBe('Что впереди: ОСАГО — через 12 дней · Масло — примерно через 3 недели')
+      expect(line([service, later, policy])).toBe('Что впереди: ОСАГО — через 12 дней · ТО-2 — примерно через 3 недели')
       expect(line([later])).toBe('Что впереди: ТО — через 30 дней')
     })
 
@@ -490,8 +494,67 @@ describe('дата по пробегу — Р-36', () => {
       expect(line([])).toBe('')
     })
 
-    it('по расчёту проехали, а в журнале нет — план не пропадает', () => {
-      expect(line([plan('1', { what: 'Масло', odometer: 112_500 })])).toBe('Что впереди: Масло — по расчёту уже, проверьте одометр')
+    it('по расчёту проехали, а в журнале нет — план не пропадает: своя строка, а два ближайших — на месте', () => {
+      expect(checks([oil])).toBe('Проверьте одометр: Масло — по расчёту уже проехали')
+      expect(line([oil])).toBe('')
+      const plans = [oil, service, policy]
+      expect(checks(plans)).toBe('Проверьте одометр: Масло — по расчёту уже проехали')
+      expect(line(plans)).toBe('Что впереди: ОСАГО — через 12 дней · ТО-2 — примерно через 3 недели')
+      expect(dueCount(plans, day, mileages)).toBe(0)
+    })
+
+    it('таких несколько — раньше проеханные вперёд, не больше двух названий; ближайшие планы не вытеснены', () => {
+      const belt = plan('2', { what: 'Ремень', odometer: 112_800 })
+      const plugs = plan('3', { what: 'Свечи', odometer: 112_440 })
+      const filter = plan('4', { what: 'Фильтр', odometer: 112_700 })
+      expect(checks([oil, belt])).toBe('Проверьте одометр: Масло · Ремень — по расчёту уже проехали')
+      expect(checks([oil, belt, plugs])).toBe('Проверьте одометр: Свечи · Масло и ещё 1 — по расчёту уже проехали')
+      expect(checks([oil, belt, plugs, filter])).toBe('Проверьте одометр: Свечи · Масло и ещё 2 — по расчёту уже проехали')
+      expect(line([oil, belt, plugs, service, policy])).toBe('Что впереди: ОСАГО — через 12 дней · ТО-2 — примерно через 3 недели')
+    })
+
+    it('ориентир по расчёту проехали, а срок через 12 дней — план в обеих строках, во второй — срок и место по нему', () => {
+      const both = plan('1', { what: 'Масло', date: '2026-10-30', odometer: 112_500 })
+      const sooner = plan('2', { what: 'Мойка', date: '2026-10-20' })
+      expect(checks([both, sooner])).toBe('Проверьте одометр: Масло — по расчёту уже проехали')
+      expect(line([both, sooner])).toBe('Что впереди: Мойка — через 2 дня · Масло — через 12 дней')
+      // Срок дальше показа — только просьба проверить одометр.
+      const far = plan('3', { what: 'Масло', date: '2027-10-30', odometer: 112_500 })
+      expect(checks([far])).toContain('Масло')
+      expect(line([far])).toBe('')
+    })
+
+    it('срок сегодня — «пора», а не «проверьте» и не «впереди»', () => {
+      const now = plan('1', { date: day, odometer: 112_500 })
+      expect(dueCount([now], day, mileages)).toBe(1)
+      expect([checks([now]), line([now])]).toEqual(['', ''])
+    })
+
+    it('машина в архиве, сделанный, удалённый — одометр проверять не просят', () => {
+      const both = mileagesOf([...log(STEADY), ...log(STEADY, day, 'car-2')], day)
+      const archived = plan('1', { odometer: 112_500, date: '2026-10-30', carId: 'car-2' })
+      expect(odometerDate(archived, both.get('car-2'))).not.toBeNull()
+      expect(plansToCheck([archived], cars, day, both)).toEqual([])
+      expect(plansAhead([archived], cars, day, both)).toEqual([])
+      expect(checks([{ ...oil, doneDate: '2026-10-10' }, { ...oil, deleted: true }])).toBe('')
+      expect(checks([])).toBe('')
+    })
+
+    it('вписали пробег: дошёл до ориентира — «пора»; не дошёл — новая дата впереди или ничего, если она далеко', () => {
+      const after = (odometer: number, target: Plan) => {
+        const fresh = mileagesOf([...log(STEADY), entry('fresh', { date: day, odometer })], day)
+        return {
+          due: dueCount([target], day, fresh),
+          check: checkLineText(plansToCheck([target], cars, day, fresh)),
+          ahead: plain(aheadLineText(plansAhead([target], cars, day, fresh), day, fresh)),
+        }
+      }
+      expect(after(112_550, oil)).toEqual({ due: 1, check: '', ahead: '' })
+      expect(after(112_420, oil)).toEqual({ due: 0, check: '', ahead: 'Что впереди: Масло — примерно через 3 дня' })
+      // Почти не ездили: темп упал, до ориентира больше месяца.
+      const slow = mileagesOf(log([[60, 112_300], [30, 112_350], [0, 112_400]]), day)
+      expect(plansToCheck([oil], cars, day, slow)).toEqual([])
+      expect(plansAhead([oil], cars, day, slow)).toEqual([])
     })
   })
 })

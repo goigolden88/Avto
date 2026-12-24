@@ -42,14 +42,18 @@ export type Pace = { perDay: number; count: number; from: DateStr }
 
 /**
  * Пробег машины на сегодня: последнее взятое показание и темп. Темпа нет —
- * почему: `few` — показаний мало, `stale` — последнее давно.
+ * почему: `few` — показаний мало, `flat` — хватает, но пробег между ними не
+ * вырос, `stale` — последнее давно.
  */
-export type Mileage = { last: Reading; pace: Pace; why?: undefined } | { last: Reading; pace: null; why: 'few' | 'stale' }
+export type Mileage = { last: Reading; pace: Pace; why?: undefined } | { last: Reading; pace: null; why: NoPace }
 
-/** Темп по показаниям одного отсчёта одометра, стоящим по порядку. Не хватает — null. */
-function paceOf(readings: readonly Reading[]): Pace | null {
+/** Почему темпа нет. */
+export type NoPace = 'few' | 'flat' | 'stale'
+
+/** Темп по показаниям одного отсчёта одометра, стоящим по порядку. Нет его — почему. */
+function paceOf(readings: readonly Reading[]): Pace | 'few' | 'flat' {
   const last = readings.at(-1)
-  if (!last) return null
+  if (!last) return 'few'
   const within = (span: number) => readings.filter((reading) => daysBetween(reading.date, last.date) <= span)
   const daysOf = (first: Reading | undefined) => (first ? daysBetween(first.date, last.date) : 0)
 
@@ -57,7 +61,8 @@ function paceOf(readings: readonly Reading[]): Pace | null {
   const segment = daysOf(near[0]) < PACE_MIN_DAYS ? within(PACE_LONG_DAYS) : near
   const [first] = segment
   const spent = daysOf(first)
-  if (!first || segment.length < PACE_MIN_READINGS || spent < PACE_MIN_DAYS || last.km <= first.km) return null
+  if (!first || segment.length < PACE_MIN_READINGS || spent < PACE_MIN_DAYS) return 'few'
+  if (last.km <= first.km) return 'flat'
   return { perDay: (last.km - first.km) / spent, count: segment.length, from: first.date }
 }
 
@@ -72,7 +77,7 @@ export function mileagesOf(entries: readonly Entry[], day: DateStr): Map<string,
       continue
     }
     const pace = paceOf(sinceReset(taken))
-    mileages.set(carId, pace ? { last, pace } : { last, pace: null, why: 'few' })
+    mileages.set(carId, typeof pace === 'string' ? { last, pace: null, why: pace } : { last, pace })
   }
   return mileages
 }
@@ -96,8 +101,12 @@ export function paceText({ perDay, count, from }: Pace, day: DateStr): string {
   return `по ${count} ${plural(count, ['показанию', 'показаниям', 'показаниям'])} с ${readingDay(from, day)}, ${speed} км в день`
 }
 
+/** Показаний хватает, а машина по ним стояла. */
+export const PACE_FLAT_TEXT = 'пробег между показаниями не вырос'
+
 /** Почему темпа, а с ним и даты, нет — и что сделать. */
-export const PACE_WHY: Record<'few' | 'stale', string> = {
+export const PACE_WHY: Record<NoPace, string> = {
   few: `дата появится, когда будет ${PACE_NEED_TEXT}`,
+  flat: `${PACE_FLAT_TEXT} — даты нет`,
   stale: 'последний пробег давно — впишите свежий',
 }

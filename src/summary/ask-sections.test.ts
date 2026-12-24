@@ -185,6 +185,8 @@ describe('машины', () => {
   it('темпа нет — сказано почему', () => {
     const text = ask({ ...DATA, entries: [entry('E1', { date: '2026-12-20', odometer: 5000, amount: 100 })] })
     expect(section(text, 'Машины')).toContain('темпа нет: нужно три показания за месяц')
+    const stood = ['2026-11-01', '2026-11-20', '2026-12-20'].map((date, i) => entry(`E${i}`, { date, odometer: 5000, amount: 100 }))
+    expect(section(ask({ ...DATA, entries: stood }), 'Машины')).toMatch(/темпа нет: пробег между показаниями не вырос$/m)
   })
 
   it('машина записи ещё не приехала — траты не пропали', () => {

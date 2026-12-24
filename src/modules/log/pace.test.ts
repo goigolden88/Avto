@@ -10,6 +10,7 @@ import {
   PACE_MIN_READINGS,
   PACE_SPAN_DAYS,
   PACE_STALE_DAYS,
+  PACE_WHY,
   paceText,
 } from './pace.ts'
 
@@ -59,9 +60,24 @@ describe('темп езды — Р-36', () => {
     { name: 'два показания', list: [[60, 10_000], [0, 12_000]] },
     { name: 'три показания в одну неделю', list: [[6, 10_000], [3, 10_200], [0, 10_400]] },
     { name: '29 дней между крайними', list: [[29, 10_000], [10, 10_500], [0, 11_000]] },
-    { name: 'прироста нет', list: [[60, 10_000], [30, 10_000], [0, 10_000]] },
+    { name: 'два показания, и пробег не вырос', list: [[60, 10_000], [0, 10_000]] },
   ] as const)('темпа нет: $name', ({ list }) => {
     expect(mileage(list)).toMatchObject({ pace: null, why: 'few' })
+  })
+
+  it('темпа нет — три разные причины: показаний мало, пробег не вырос, последнее давно', () => {
+    const flat = [[60, 10_000], [30, 10_000], [0, 10_000]] as const
+    const whys = [
+      mileage([[30, 10_000], [0, 10_000]]),
+      mileage(flat),
+      mileage(flat.map(([ago, km]) => [ago + PACE_STALE_DAYS + 1, km] as const)),
+    ].map((each) => each?.why)
+    expect(whys).toEqual(['few', 'flat', 'stale'])
+    expect(whys.map((why) => why && PACE_WHY[why])).toEqual([
+      'дата появится, когда будет три показания за месяц',
+      'пробег между показаниями не вырос — даты нет',
+      'последний пробег давно — впишите свежий',
+    ])
   })
 
   it('30 дней между крайними — темп есть', () => {

@@ -4,7 +4,7 @@ import { PERIOD_KINDS, PERIOD_LABELS } from '../modules/log/filter.ts'
 import { FUEL_FIELDS, MISMATCH_PERCENT } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
 import { MAX_KM_PER_DAY, SUSPECT_TEXT } from '../modules/log/odometer.ts'
-import { PACE_NEED_TEXT, PACE_STALE_DAYS } from '../modules/log/pace.ts'
+import { PACE_FLAT_TEXT, PACE_NEED_TEXT, PACE_STALE_DAYS } from '../modules/log/pace.ts'
 import { CHEAP_SPAN, EARLY_TEXT, RESET_TEXT } from '../modules/log/stats.ts'
 import { MIN_MONTHS } from '../modules/log/year.ts'
 import { KIND_TEXTS, PLACE_KIND_LABELS, PLACE_KINDS, type PlaceKind } from '../modules/parking/kinds.ts'
@@ -13,6 +13,7 @@ import {
   AHEAD_DAYS,
   AHEAD_MAX,
   AHEAD_TITLE,
+  CHECK_TITLE,
   REMIND_DAYS,
   REMIND_EARLY_TEXT,
   REMIND_TOPIC,
@@ -81,9 +82,15 @@ export function Help() {
         </p>
         <p>
           Под шапкой бывают строки: «Идёт замер…» — поездка ещё не закончена, ссылка «На „Маршруты“»; «Планы:{' '}
-          {STATE_LABELS.due} — …» — у планов пришёл срок или пробег. Под ней «{AHEAD_TITLE}» — ближайшие планы, не
-          больше {AHEAD_MAX}, на {days(AHEAD_DAYS)} вперёд; планов машины в архиве там нет. Нажмите — откроются
-          «Планы». После обновления — «Что нового».
+          {STATE_LABELS.due} — …» — у планов пришёл срок или пробег. Под ней «{CHECK_TITLE}» — планы, до ориентира
+          которых по расчёту уже доехали, а в журнале такого пробега ещё нет: посмотрите на одометр и впишите запись
+          с пробегом. Ниже «{AHEAD_TITLE}» — ближайшие планы, не больше {AHEAD_MAX}, на {days(AHEAD_DAYS)} вперёд. План
+          со сроком впереди и пройденным по расчёту ориентиром — в обеих строках. Планов машины в архиве в этих двух
+          нет. Нажмите — откроются «Планы».
+        </p>
+        <p>
+          После обновления — «Что нового». Приложение открыто через полночь — «Главная» и «Планы» сами пересчитаются на
+          новый день.
         </p>
         <p>
           Ниже — журнал. Пока машины нет, вместо него — «Завести машину»: без машины записей не завести.
@@ -263,12 +270,13 @@ export function Help() {
         </p>
         <p>
           «{STATE_LABELS.due} по пробегу» — только когда до ориентира дошёл пробег, вписанный в журнал. По расчёту уже
-          проехали, а в журнале ещё нет — приложение попросит проверить одометр. У плана и срок, и ориентир —{' '}
+          проехали, а в журнале ещё нет — приложение попросит проверить одометр, и на «Главной» тоже. У плана и срок, и ориентир —{' '}
           «{STATE_LABELS.due}» по тому, что раньше.
         </p>
         <p>
           Даты по пробегу нет, пока в журнале не наберётся {PACE_NEED_TEXT}, и если последний пробег старше{' '}
-          {STALE_TEXT}: машина могла стоять. Впишите запись со свежим пробегом. Точка или запятая перед тремя цифрами
+          {STALE_TEXT}: машина могла стоять. Впишите запись со свежим пробегом. «{PACE_FLAT_TEXT}» — показаний хватает, но
+          машина по ним стояла: дата появится, когда пробег вырастет. Точка или запятая перед тремя цифрами
           ориентира — разделитель тысяч, как в пробеге записи.
         </p>
         <p>
