@@ -31,7 +31,7 @@ const IS_SCENARIO = /scenario$/i
  * дважды. Вошедший — назван в `PARTS` или вызван из вошедшего. Без этой
  * проверки забытый сценарий молчал бы: прогон зелёный, а экран не проверен.
  */
-export function strayScenarios(source, parts) {
+function strayScenarios(source, parts) {
   const bodies = new Map()
   for (const found of source.matchAll(/^(?:async )?function (\w*scenario)\b|^const (\w*scenario) =/gim)) {
     const end = source.indexOf('\n}', found.index)
