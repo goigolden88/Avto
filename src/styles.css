@@ -446,6 +446,62 @@
   white-space: normal;
 }
 
+/* Доли места по часу и дню: пяти столбцам на узком телефоне тесно — число
+   отметок уходит строкой под доли. От 24rem — обычная таблица. */
+.stats--shares {
+  display: grid;
+  grid-template-columns: auto repeat(3, 1fr);
+}
+
+.stats--shares :is(thead, tbody, tr) {
+  display: contents;
+}
+
+.stats--shares thead td:last-child {
+  display: none;
+}
+
+.stats--shares tbody td:not(:last-child) {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.stats--shares tbody td:last-child {
+  grid-column: 1 / -1;
+  padding-top: 0;
+}
+
+@media (min-width: 24rem) {
+  .stats--shares {
+    display: table;
+  }
+
+  .stats--shares thead {
+    display: table-header-group;
+  }
+
+  .stats--shares tbody {
+    display: table-row-group;
+  }
+
+  .stats--shares tr {
+    display: table-row;
+  }
+
+  .stats--shares thead td:last-child {
+    display: table-cell;
+  }
+
+  .stats--shares tbody td:not(:last-child) {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stats--shares tbody td:last-child {
+    padding-top: 8px;
+  }
+}
+
 /* ─── Узкий экран ─────────────────────────────────────────────────────────── */
 
 /* Слово длиннее строки рвётся, остальные переносятся целиком. */
@@ -464,8 +520,10 @@
   overflow-wrap: break-word;
 }
 
-/* Имя маршрута и город — заголовком блока. Текст в кнопке заголовка сжимается
-   ниже своего слова только с `anywhere`; короткие слова это не рвёт. */
+/* Имя маршрута и город — заголовком блока, название АЗС — столбцом таблицы.
+   Текст в них сжимается ниже своего слова только с `anywhere`; короткие слова
+   это не рвёт. */
+.stats--stations td:first-child,
 .routes .fold__btn,
 .parkings .fold__btn {
   overflow-wrap: anywhere;

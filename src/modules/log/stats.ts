@@ -24,7 +24,7 @@ import {
   type Period,
 } from '../../shared/core/dates.ts'
 import { KINDS } from './entries.ts'
-import { filterEntries, rangeOf, type LogFilter } from './filter.ts'
+import { filterEntries, totalsRange, type LogFilter } from './filter.ts'
 import { formatMoney, formatNumber, round2 } from './numbers.ts'
 import { odometerIn, odometersOf, readingDay, type Odometer } from './odometer.ts'
 
@@ -152,6 +152,8 @@ export type KmCost = {
   span: Span | null
   /** Пробег по отрезку. Ноль — тоже «мало данных», но число остаётся для основания. */
   distance: number | null
+  /** Внутри отрезка меняли щиток: километров на стыке в пробеге нет, деньги — есть (Р-32). */
+  reset: boolean
   /** Деньги заправок отрезка — без записи, с которой начат отсчёт. */
   fuelMoney: number
   /** Деньги всех записей отрезка, штрафы тоже, — без той же записи. */
@@ -193,12 +195,12 @@ export type PeriodStats = {
  * трату и не считают её дважды. С испорченной датой места в порядке нет.
  */
 export function kmCostOf(own: readonly Entry[], odometer: Odometer | undefined, range: Period | null): KmCost {
-  const { segment, distance, taken } = odometerIn(odometer, range)
+  const { segment, distance, reset, taken } = odometerIn(odometer, range)
   const start = segment?.[0]
   const end = segment?.at(-1)
   if (!segment || !start || !end) {
     const inside = range === null ? own : own.filter((entry) => inPeriod(entry.date, range))
-    return { span: null, distance, fuelMoney: 0, allMoney: 0, records: inside.length, withOdometer: taken }
+    return { span: null, distance, reset, fuelMoney: 0, allMoney: 0, records: inside.length, withOdometer: taken }
   }
 
   const readings = new Set(segment.map((reading) => reading.id))
@@ -210,6 +212,7 @@ export function kmCostOf(own: readonly Entry[], odometer: Odometer | undefined, 
   return {
     span: { from: start.date, to: end.date, early: range !== null && start.date < range.from },
     distance,
+    reset,
     fuelMoney: sum(within.filter((entry) => entry.kind === 'fuel')),
     allMoney: sum(within),
     records: within.length + 1,
@@ -220,13 +223,14 @@ export function kmCostOf(own: readonly Entry[], odometer: Odometer | undefined, 
 /**
  * Итоги за период из отбора: машина и период, вид записи не действует —
  * итоги про машину и период (Р-23). Деньги итогов и траты по видам — за
- * период, цена километра — за отрезок (`kmCostOf`).
+ * период, цена километра — за отрезок (`kmCostOf`). `day` — сегодня: идущий
+ * год считается по него (`totalsRange`).
  */
-export function periodStats(entries: readonly Entry[], filter: LogFilter): PeriodStats {
-  const range = rangeOf(filter.period)
+export function periodStats(entries: readonly Entry[], filter: LogFilter, day: DateStr): PeriodStats {
+  const range = totalsRange(filter.period, day)
   // По всему журналу, а не по показанному: соседнее показание бывает за периодом.
   const odometers = odometersOf(entries)
-  const shown = filterEntries(entries, { ...filter, kind: null })
+  const shown = filterEntries(entries, { ...filter, kind: null }, range)
 
   const kinds: KindTotal[] = KINDS.map((kind) => {
     const own = shown.filter((entry) => entry.kind === kind)
@@ -272,6 +276,15 @@ export function perKmText(money: number, distance: number | null, currency: stri
 /** Подпись, когда отрезок начинается раньше периода: деньги цены — не траты периода. */
 export const EARLY_TEXT = 'считается от прошлого показания одометра — деньги за тот же путь'
 
+/** Подпись, когда внутри отрезка меняли щиток (Р-40). «Похоже» — приложение судит по показаниям. */
+export const RESET_TEXT = 'похоже, за это время меняли щиток: километры на стыке неизвестны, цена может быть завышена'
+
+/** Оговорки под ценой километра — по порядку. Цены нет — и оговаривать нечего. */
+export function kmCostNotes(stats: KmCost): string[] {
+  if (perKm(stats.allMoney, stats.distance) === null) return []
+  return [stats.span?.early ? EARLY_TEXT : '', stats.reset ? RESET_TEXT : ''].filter(Boolean)
+}
+
 /** Дни отрезка: `с 01.07 по 02.10`; год — когда он не как у дня `day`. */
 export function spanText(span: Span, day: DateStr): string {
   return `с ${readingDay(span.from, day)} по ${readingDay(span.to, day)}`
@@ -289,7 +302,7 @@ export function basisText(stats: KmCost, day: DateStr): string {
 /** `7,8 л/100 км по 3 заправкам`. */
 export function consumptionText(consumption: { average: number; count: number }): string {
   const n = consumption.count
-  return `${formatNumber(consumption.average, 1)} л/100 км по ${n} ${plural(n, ['заправке', 'заправкам', 'заправкам'])}`
+  return `${formatNumber(consumption.average, 1)} л/100 км по ${n} ${plural(n, ['заправке', 'заправкам', 'заправкам'])}`
 }
 
 // ─── АЗС подешевле ─────────────────────────────────────────────────────────
@@ -298,7 +311,7 @@ export function consumptionText(consumption: { average: number; count: number })
 export const CHEAP_MONTHS = 6
 
 /** `за последние 6 месяцев` — из константы, а не цифрой в тексте. */
-export const CHEAP_SPAN = `за последние ${CHEAP_MONTHS} ${plural(CHEAP_MONTHS, ['месяц', 'месяца', 'месяцев'])}`
+export const CHEAP_SPAN = `за последние ${CHEAP_MONTHS} ${plural(CHEAP_MONTHS, ['месяц', 'месяца', 'месяцев'])}`
 
 /**
  * С какого дня считаются АЗС: тот же день `CHEAP_MONTHS` месяцев назад;

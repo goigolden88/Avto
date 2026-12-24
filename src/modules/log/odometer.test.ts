@@ -14,7 +14,7 @@ import {
   sinceReset,
   suspectsText,
 } from './odometer.ts'
-import { basisText, fuelNotes, fuelNoteText, perKmText, periodStats } from './stats.ts'
+import { basisText, fuelNotes, fuelNoteText, perKmText, periodStats as statsOn } from './stats.ts'
 
 /** Неразрывные пробелы `toLocaleString` — обычными, чтобы ожидание читалось. */
 const flat = (text: string) => text.replace(/[  ]/g, ' ')
@@ -39,6 +39,8 @@ function result(entries: readonly Entry[]) {
     distance: odometerIn(odometer, null).distance,
   }
 }
+
+const periodStats = (entries: readonly Entry[], filter: LogFilter) => statsOn(entries, filter, '2026-12-23')
 
 const month = (m: string): LogFilter => ({ ...ALL, period: { kind: 'month', month: m } })
 

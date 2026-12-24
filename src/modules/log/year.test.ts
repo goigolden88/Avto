@@ -71,7 +71,7 @@ describe('цена километра по месяцам', () => {
 
   it('цена месяца равна «Итогам» этого месяца — у каждого из двенадцати', () => {
     for (const each of months) {
-      const car = periodStats(entries, { ...ALL, carId: 'C1', period: { kind: 'month', month: each.month } }).cars[0]
+      const car = periodStats(entries, { ...ALL, carId: 'C1', period: { kind: 'month', month: each.month } }, day).cars[0]
       expect(each.price).toBe(car ? perKm(car.allMoney, car.distance) : null)
     }
     expect(months[2]?.price).toBe(5)
@@ -263,6 +263,23 @@ describe('год целиком и прошлый год', () => {
     expect(previous && flat(yearSumText(previous, '₽', day))).toBe('2025: 4 000 ₽, 800 км')
     expect(ongoingText(2026, day)).toBe('по 15.12')
     expect(ongoingText(2025, day)).toBe('')
+  })
+
+  it('запись с будущей датой в идущий год не входит: ни в сумму и пробег, ни в литр, АЗС и крупные траты (Р-40)', () => {
+    const future = [
+      fill('2026-12-16', 40, 90, { odometer: 3300 }),
+      fill('2026-12-17', 40, 60, { station: 'Татнефть' }),
+      entry({ date: '2026-12-31', kind: 'repair', amount: 50_000, what: 'двигатель' }),
+    ]
+    const past = [...entries, fill('2026-03-21', 40, 50), entry({ date: day, kind: 'wash', amount: 700 })]
+    const with_ = yearStats([...past, ...future], 'C1', 2026, day)
+    const without = yearStats(past, 'C1', 2026, day)
+    expect({ ...with_, months: null }).toEqual({ ...without, months: null })
+    expect(flat(yearSumText(with_.own, '₽', day))).toBe('2026 по 15.12: 7 700 ₽, 1 200 км')
+    expect(with_.dearest.map(dearestText)).toContain('Мойка')
+    // Год закончился — всё на месте; прошлый рядом с новым — тоже целиком.
+    expect(yearStats([...past, ...future], 'C1', 2026, '2027-01-02').dearest.map(dearestText)[0]).toBe('Ремонт: двигатель')
+    expect(yearStats([...past, ...future], 'C1', 2027, '2027-01-02').previous?.total).toBe(63_700)
   })
 
   it('в прошлом году записей нет — сравнения нет', () => {

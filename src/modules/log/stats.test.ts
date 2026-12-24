@@ -10,11 +10,14 @@ import {
   fillsCount,
   fuelNotes,
   fuelNoteText,
+  EARLY_TEXT,
+  kmCostNotes,
   nameKey,
-  periodStats,
+  periodStats as statsOn,
   perKm,
   perKmText,
   priceChangeText,
+  RESET_TEXT,
 } from './stats.ts'
 
 /** Неразрывные пробелы `toLocaleString` — обычными, чтобы ожидание читалось. */
@@ -28,6 +31,8 @@ function entry(id: string, fields: Partial<Entry> = {}): Entry {
 
 /** «Сегодня» оснований: год у дат отрезка — только чужой. */
 const today = '2026-12-23'
+
+const periodStats = (entries: readonly Entry[], filter: LogFilter) => statsOn(entries, filter, today)
 
 const month = (m: string): LogFilter => ({ ...ALL, period: { kind: 'month', month: m } })
 
@@ -365,6 +370,63 @@ describe('цена километра: деньги и километры — с
   })
 })
 
+describe('цена километра: внутри отрезка меняли щиток (Р-40)', () => {
+  const carIn = (entries: readonly Entry[], period: LogFilter) => periodStats(entries, period).cars[0]!
+  /** Старый щиток — 90 000…90 500, с 05.10 — новый: 0…500 и дальше. */
+  const entries = [
+    entry('E1', { date: '2026-08-10', odometer: 90_000, amount: 2500 }),
+    entry('E2', { date: '2026-09-10', odometer: 90_500, amount: 2500 }),
+    entry('E3', { date: '2026-10-05', odometer: 100, amount: 2500 }),
+    entry('E4', { date: '2026-10-20', odometer: 600, amount: 2500 }),
+    entry('E5', { date: '2026-11-15', odometer: 1100, amount: 2500 }),
+  ]
+
+  it('стык в отрезке — оговорка, а число прежнее: деньги на стыке есть, километров нет', () => {
+    const october = carIn(entries, month('2026-10'))
+    expect(kmCostNotes(october)).toEqual([EARLY_TEXT, RESET_TEXT])
+    // 90 500 → 100 — стык: 500 км и две заправки.
+    expect(perKm(october.allMoney, october.distance)).toBe(10)
+    expect(kmCostNotes(carIn(entries, ALL))).toEqual([RESET_TEXT])
+    expect(RESET_TEXT).toMatch(/щиток.*километры на стыке неизвестны.*может быть завышена/)
+  })
+
+  it('стык вне отрезка — оговорки нет', () => {
+    expect(kmCostNotes(carIn(entries, month('2026-09')))).toEqual([EARLY_TEXT])
+    expect(kmCostNotes(carIn(entries, month('2026-11')))).toEqual([EARLY_TEXT])
+  })
+
+  it('опечатка в пробеге — не замена щитка; цены нет — оговаривать нечего', () => {
+    const typo = entries.slice(0, 2).concat(entry('E3', { date: '2026-10-05', odometer: 91_000 }), entry('E4', { date: '2026-10-06', odometer: 910_000 }))
+    expect(kmCostNotes(carIn(typo, ALL))).toEqual([])
+    // Первое показание нового щитка, а второго в отрезке нет: километров ноль.
+    const first = carIn(entries.map((each) => (each.id === 'E4' ? { ...each, date: '2026-11-01' } : each)), month('2026-10'))
+    expect(first).toMatchObject({ distance: 0, reset: true })
+    expect(kmCostNotes(first)).toEqual([])
+  })
+})
+
+describe('идущий год — по сегодня (Р-40)', () => {
+  const entries = [
+    entry('E1', { date: '2026-10-01', odometer: 10_000, amount: 2500 }),
+    entry('E2', { date: today, odometer: 10_500, amount: 2500, consumption: 7 }),
+    entry('E3', { date: '2026-12-24', odometer: 10_900, amount: 90_000, consumption: 20 }),
+    entry('E4', { date: '2026-12-31', kind: 'repair', amount: 50_000 }),
+  ]
+  const year = (value: number): LogFilter => ({ ...ALL, period: { kind: 'year', year: value } })
+
+  it('запись с будущей датой — ни в сумму, ни в виды, ни в цену километра; сегодняшняя — входит', () => {
+    const stats = periodStats(entries, year(2026))
+    expect(stats).toMatchObject({ records: 2, total: 5000, kinds: [{ kind: 'fuel', amount: 5000, count: 2 }] })
+    expect(stats.cars[0]).toMatchObject({ distance: 500, allMoney: 2500, consumption: { average: 7, count: 1 } })
+  })
+
+  it('год закончился — целиком; месяц и «Всё» — как были', () => {
+    expect(statsOn(entries, year(2026), '2027-01-01')).toMatchObject({ records: 4, total: 145_000 })
+    expect(periodStats(entries, month('2026-12'))).toMatchObject({ records: 3, total: 142_500 })
+    expect(periodStats(entries, ALL)).toMatchObject({ records: 4, total: 145_000 })
+  })
+})
+
 describe('итоги: средний расход', () => {
   it('среднее введённого по заправкам периода', () => {
     const stats = periodStats(
@@ -377,8 +439,8 @@ describe('итоги: средний расход', () => {
       month('2026-10'),
     )
     expect(stats.cars[0]?.consumption).toEqual({ average: 7.8, count: 2 })
-    expect(consumptionText({ average: 7.8, count: 2 })).toBe('7,8 л/100 км по 2 заправкам')
-    expect(consumptionText({ average: 7, count: 1 })).toBe('7 л/100 км по 1 заправке')
+    expect(flat(consumptionText({ average: 7.8, count: 2 }))).toBe('7,8 л/100 км по 2 заправкам')
+    expect(flat(consumptionText({ average: 7, count: 1 }))).toBe('7 л/100 км по 1 заправке')
   })
 
   it('ни одного — нет', () => {
@@ -392,7 +454,7 @@ describe('АЗС подешевле', () => {
   it('полгода от сегодня; нет такого дня — последний день месяца', () => {
     expect(cheapSince(today)).toBe('2026-04-17')
     expect(cheapSince('2026-08-31')).toBe('2026-02-28')
-    expect(CHEAP_SPAN).toBe('за последние 6 месяцев')
+    expect(flat(CHEAP_SPAN)).toBe('за последние 6 месяцев')
   })
 
   it('по топливу, от дешёвой к дорогой: сумма ÷ литры, число заправок', () => {

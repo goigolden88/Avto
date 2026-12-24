@@ -77,6 +77,16 @@ export function rangeOf(period: PeriodChoice): Period | null {
   }
 }
 
+/**
+ * Дни, за которые считаются «Итоги» (Р-40): идущий год — по сегодня (`day`)
+ * включительно, запись с будущей датой в итог года не входит. Прочие периоды —
+ * целиком, как в журнале.
+ */
+export function totalsRange(period: PeriodChoice, day: DateStr): Period | null {
+  const range = rangeOf(period)
+  return period.kind === 'year' && range !== null && inPeriod(day, range) ? { from: range.from, to: day } : range
+}
+
 /** `октябрь 2026`, `2026`, `всё время`. */
 export function periodTitle(period: PeriodChoice): string {
   switch (period.kind) {
@@ -89,9 +99,8 @@ export function periodTitle(period: PeriodChoice): string {
   }
 }
 
-/** Живые записи, подходящие под отбор. Порядок — как пришли. */
-export function filterEntries(entries: readonly Entry[], filter: LogFilter): Entry[] {
-  const range = rangeOf(filter.period)
+/** Живые записи, подходящие под отбор; `range` — дни, если не весь период. Порядок — как пришли. */
+export function filterEntries(entries: readonly Entry[], filter: LogFilter, range = rangeOf(filter.period)): Entry[] {
   return entries.filter(
     (entry) =>
       !entry.deleted &&

@@ -3082,6 +3082,30 @@ async function journalScenario() {
   )
   check('АЗС подешевле — по возрастанию средней цены: Лукойл 50 $/л дешевле Газпрома', stationsOrder === 'Лукойл < Газпром', stationsOrder)
 
+  // Название АЗС одним длинным словом: переносится, цена и число заправок — в окне.
+  const LONG_STATION = 'Газпромнефтьавтозаправка'
+  const rename = async (name) => {
+    await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Газпром'))?.click()`)
+    await sleep(500)
+    await act(`set(field('station'), '${name}')`)
+    await sleep(200)
+    await tap('Сохранить', 800)
+  }
+  await rename(LONG_STATION)
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const longName = await run(`(() => {
+    const page = document.documentElement
+    const row = [...document.querySelectorAll('.stats tr')].find((el) => el.cells[0]?.textContent.trim() === '${LONG_STATION}')
+    if (!row) return null
+    const inside = [...row.cells].every((el) => { const box = el.getBoundingClientRect(); return box.left >= 0 && box.right <= page.clientWidth && el.scrollWidth <= el.clientWidth })
+    return { inside, sideways: page.scrollWidth - page.clientWidth }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check('АЗС подешевле на ширине 320: длинное название переносится, прокрутки вбок нет', longName?.inside === true && longName.sideways <= 0, JSON.stringify(longName))
+  await rename('Газпром')
+
   // Лишний ноль в пробеге (Р-32): пометка под записью и в «Итогах», километры
   // не взяты; верное число — пометок нет. На узком экране пометка — в строке.
   const suspectMark = 'пробег не сходится с соседними записями'

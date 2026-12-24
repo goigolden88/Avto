@@ -5,7 +5,7 @@ import { FUEL_FIELDS, MISMATCH_PERCENT } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
 import { MAX_KM_PER_DAY, SUSPECT_TEXT } from '../modules/log/odometer.ts'
 import { PACE_NEED_TEXT, PACE_STALE_DAYS } from '../modules/log/pace.ts'
-import { CHEAP_SPAN, EARLY_TEXT } from '../modules/log/stats.ts'
+import { CHEAP_SPAN, EARLY_TEXT, RESET_TEXT } from '../modules/log/stats.ts'
 import { MIN_MONTHS } from '../modules/log/year.ts'
 import { KIND_TEXTS, PLACE_KIND_LABELS, PLACE_KINDS, type PlaceKind } from '../modules/parking/kinds.ts'
 import { RESULTS } from '../modules/parking/visits.ts'
@@ -106,7 +106,8 @@ export function Help() {
         </p>
         <p>
           «Итоги» — по машине и периоду из отбора; вид записи на них не действует. Средний расход — среднее того, что
-          вписано с бортового компьютера. «Траты по видам» — сумма и число записей за период.
+          вписано с бортового компьютера. «Траты по видам» — сумма и число записей за период. Год, который ещё идёт,
+          посчитан по сегодня: запись с будущей датой видна в журнале, а в итог года войдёт в свой день.
         </p>
         <p>
           Цена километра — «топливо» и «всё»: сколько потрачено между двумя показаниями одометра, делённое на
@@ -123,6 +124,11 @@ export function Help() {
           Показания идут по датам, а в один день — от меньшего к большему, в каком бы порядке их ни вписали. Показание,
           которое не сходится с соседними, — меньше прошлого или больше чем на {formatNumber(MAX_KM_PER_DAY)} км в
           день — в расчёт не берётся и помечено в журнале.
+        </p>
+        <p>
+          «{RESET_TEXT}» — под ценой километра, когда посреди пути одометр начал счёт заново. Сколько проехали между
+          последней записью со старым щитком и первой с новым, узнать не из чего: деньги за этот кусок в цене есть, а
+          километров нет.
         </p>
         <p>
           «Год по месяцам» — в «Итогах», когда в отборе «{PERIOD_LABELS.year}». Столбцы — цена километра «всё» по

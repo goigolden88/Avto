@@ -105,7 +105,7 @@ export function fieldLabel(field: KindField, kind: EntryKind): string {
     case 'odometer':
       return 'Пробег, км'
     case 'consumption':
-      return 'Расход по компьютеру, л/100 км'
+      return 'Расход по компьютеру, л/100 км'
     case 'tankBefore':
       return 'Бак до'
     case 'tankAfter':
@@ -301,7 +301,7 @@ function parseTank(draft: EntryDraft): ParsedTank {
     if (value === undefined) continue
     const label = fieldLabel(field, draft.kind)
     if (Number.isNaN(value)) errors.push(`${label} — не число`)
-    else if (value > TANK_FULL) errors.push(`${label} — от 0 до ${TANK_FULL} %`)
+    else if (value > TANK_FULL) errors.push(`${label} — от 0 до ${TANK_FULL} %`)
     else percents[field] = value
   }
   const { tankBefore, tankAfter } = percents

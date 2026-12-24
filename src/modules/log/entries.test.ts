@@ -322,13 +322,13 @@ describe('бак — Р-25', () => {
   it('не число, с минусом, больше 100 — названо, не сохраняется', () => {
     expect(checkDraft(fill({ tankBefore: 'полбака' })).errors).toEqual(['Бак до — не число'])
     expect(checkDraft(fill({ tankBefore: '-5' })).errors).toEqual(['Бак до — не число'])
-    expect(checkDraft(fill({ tankAfter: '120' })).errors).toEqual(['Бак после — от 0 до 100 %'])
+    expect(checkDraft(fill({ tankAfter: '120' })).errors).toEqual(['Бак после — от 0 до 100 %'])
     expect(buildEntry(fill({ tankAfter: '120' }), undefined, 'E1', at)).toMatchObject({ ok: false })
   })
 
   it('ошибка бака не прячет, каких чисел заправки не хватает', () => {
     expect(checkDraft(fuel({ liters: '40', tankAfter: '120' })).errors).toEqual([
-      'Бак после — от 0 до 100 %',
+      'Бак после — от 0 до 100 %',
       'Введите ещё цену литра или сумму — третье посчитается само',
     ])
   })
