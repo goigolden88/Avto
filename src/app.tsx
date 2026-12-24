@@ -6,6 +6,7 @@ import { ROUTES_PATH, routesTabShown, type RoutesUse } from './modules/routes/ta
 import { reminders } from './notify.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
+import { Ask } from './screens/Ask.tsx'
 import { Help } from './screens/Help.tsx'
 import { Home } from './screens/Home.tsx'
 import { Parkings } from './screens/Parkings.tsx'
@@ -75,6 +76,8 @@ export function App() {
             <Route path="settings" element={<Settings routesHidden={use === 'empty'} />} />
             {/* Справка — «?» рядом с шестерёнкой, тоже не вкладка (Р-30). */}
             <Route path="help" element={<Help />} />
+            {/* «Спросить ИИ» — значок между ними, тоже не вкладка (Р-41). */}
+            <Route path="ai" element={<Ask />} />
             {/* Незнакомый адрес — на главный: приложение открывается,
                 а не показывает пустоту. */}
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -6,6 +6,7 @@ import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { syncDot } from '../shared/ui/syncDot.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
+import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
@@ -15,7 +16,7 @@ import { TimerLine } from './RoutesTab.tsx'
 import { useLog, useMainCar } from './useLog.ts'
 
 /**
- * Главный экран: шапка со справкой и шестерёнкой, строка об идущем замере поездки,
+ * Главный экран: шапка со справкой, «Спросить ИИ» (Р-41) и шестерёнкой, строка об идущем замере поездки,
  * строка о планах, срок которых пришёл (Р-28), и «Что впереди» (Р-36), «Что нового» после
  * обновления и журнал (Р-03). Без машины журнал зовёт
  * её завести.
@@ -42,6 +43,7 @@ export function Home() {
             <Link className="gear" to="/help" aria-label="Справка">
               <span aria-hidden="true">?</span>
             </Link>
+            <AskAiLink />
             <Link className="gear" to="/settings" aria-label="Настройки">
               <span aria-hidden="true">⚙</span>
               {/* Синхронизация живёт в фоне: точка зовёт в «Настройки». */}
