@@ -42,6 +42,7 @@ import {
 import { ongoingText } from '../modules/log/year.ts'
 import { formatDateLoose, today, type MonthStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { Nearby } from '../shared/ui/Nearby.tsx'
 import { useToday } from '../shared/ui/useToday.ts'
 import { EntryForm } from './EntryForm.tsx'
 import type { LogData } from './useLog.ts'
@@ -135,6 +136,9 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
           </button>
         </div>
       )}
+
+      {/* Кто зовёт из соседних приложений (Р-43): под кнопкой, над журналом; над формой записи блока нет. */}
+      <Nearby />
 
       {total > 0 && (
         <>

@@ -24,6 +24,7 @@ import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
@@ -62,8 +63,8 @@ function describe(error: unknown): string {
  * Настройки разделами, свёрнутыми: в них заходят за чем-то одним, и экран
  * читается как оглавление. Устройство — «Трапезы» и «Злотых».
  *
- * Разделов девять: «Синхронизация» — первой, за ней «Напоминания» (Р-39),
- * «Копия данных», «Машины» (Р-04), «Валюта» (Р-17), «Импорт записей» (Р-10),
+ * Разделов десять: «Синхронизация» — первой, за ней «Напоминания» (Р-39),
+ * «Рядом» (Р-43; в демо его нет), «Копия данных», «Машины» (Р-04), «Валюта» (Р-17), «Импорт записей» (Р-10),
  * «Недавно удалённое» (Я-54 «FamilyCore»), «Демо-данные» (Я-44, Я-45
  * «FamilyCore») и «О приложении». Пока вкладка «Маршруты» спрятана
  * (`routesHidden`), после импорта — ещё «Маршруты и места» (Р-38).
@@ -100,6 +101,17 @@ export function Settings({ routesHidden }: { routesHidden: boolean }) {
       <SyncSettings onChanged={load} />
 
       <ReminderSettings reminders={reminders} about={REMIND_ABOUT} />
+
+      {/* В демо соседей нет — нечего и выключать. */}
+      {!db.demo && (
+        <Fold id="settings:nearby" title="Рядом" folded>
+          <NearbySetting />
+          <p className="muted">
+            Показ — только на этом устройстве. Соседи видят от «Авто» один повод — «штрафы не оплачены» и сколько их, без
+            сумм и машин.
+          </p>
+        </Fold>
+      )}
 
       <BackupSettings onChanged={load} />
 

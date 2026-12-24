@@ -66,6 +66,9 @@ const SCREENS = [
   { name: 'empty-settings', path: '/settings', title: 'Настройки', empty: true, prepare: () => press('Маршруты и места') },
   // Включённые напоминания (Р-39) — только вне демо: в демо звонка нет.
   { name: 'empty-reminders', path: '/settings', title: 'Настройки', empty: true, prepare: turnReminders },
+  // «Рядом» (Р-43) — тоже только вне демо: последним из пустых, заводит машину и запись.
+  { name: 'empty-nearbyset', path: '/settings', title: 'Настройки', empty: true, prepare: () => openFold('Рядом') },
+  { name: 'empty-nearby', path: '/', title: 'Авто', empty: true, prepare: openNearby },
   { name: 'home', path: '/', title: 'Авто' },
   // «Месяц» в отборе: стрелки, итоги за месяц, цена километра.
   { name: 'month', path: '/', title: 'Авто', prepare: () => press('Месяц') },
@@ -498,6 +501,38 @@ async function turnReminders() {
   await openFold('Напоминания')
   await press('Включить напоминания')
   await waitFor(`document.querySelector('input[type="time"]')`, 'поле «Напоминать в»')
+  await settle()
+}
+
+/** «Рядом» над журналом с одной заправкой: зовут двое, у второго повод длинный. */
+async function openNearby() {
+  await openPath('/settings?block=cars')
+  await press('Добавить машину')
+  await fill('car-name', 'Солярис')
+  await press('Сохранить')
+  await waitFor(`document.querySelector('.car')`, 'машина в списке')
+  await openPath('/')
+  await press('Добавить запись')
+  await fill('liters', '40')
+  await fill('price', '55,5')
+  await press('Сохранить')
+  await waitFor(`document.querySelector('.entry')`, 'запись в журнале')
+  await run(`new Promise((done, fail) => {
+    const open = indexedDB.open('nearby');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('apps', 'readwrite');
+      const put = (key, name, path, label, count) => tx.objectStore('apps').put({
+        key, value: { name, path, computedOn: '${TODAY}', attention: [{ label, count, day: '${TODAY}', link: '/' }] },
+      });
+      put('zloty', 'Злотые', '/Zloty/', 'Регулярные не внесены', 1);
+      put('delu-vremya', 'Делу Время', '/DeluVremya/', 'Дела просрочены дольше недели и ждут решения', 12);
+      tx.oncomplete = () => { open.result.close(); done(true); };
+      tx.onerror = () => fail(tx.error);
+    };
+  })`)
+  await openPath('/')
+  await waitFor(`document.querySelectorAll('.nearby__row').length === 2`, 'две строки «Рядом»')
   await settle()
 }
 

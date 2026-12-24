@@ -24,7 +24,7 @@
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
  * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
- * удалённое» (#67). Проверки прибавляются вместе с экранами.
+ * удалённое» (#67), «Рядом» (#82). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -671,8 +671,8 @@ async function scenario() {
   check('свежей установке «Что нового» не показано', !has(start, 'Что нового'))
   const database = await run(DATABASES)
   check(
-    'база данных называется avto, рядом — общая база семьи family (Р-01, Я-35 «FamilyCore»)',
-    database === 'avto, family',
+    'база данных называется avto, рядом — общие базы семьи family и nearby (Р-01, Я-35, Я-58 «FamilyCore»)',
+    database === 'avto, family, nearby',
     `базы: ${database}`,
   )
 
@@ -759,9 +759,9 @@ async function scenario() {
   const settingsFolds = await run(
     `[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim() + ':' + el.getAttribute('aria-expanded')).join(', ')`,
   )
-  const settingsTitles = ['Синхронизация', 'Напоминания', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Маршруты и места', 'Недавно удалённое', 'Демо-данные', 'О приложении']
+  const settingsTitles = ['Синхронизация', 'Напоминания', 'Рядом', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Маршруты и места', 'Недавно удалённое', 'Демо-данные', 'О приложении']
   check(
-    'настройки открываются шестерёнкой: десять разделов по порядку, все свёрнуты',
+    'настройки открываются шестерёнкой: одиннадцать разделов по порядку, все свёрнуты',
     settingsFolds === settingsTitles.map((title) => `${title}:false`).join(', '),
     settingsFolds,
   )
@@ -840,6 +840,7 @@ async function scenario() {
   check('«Что нового» — строка о напоминаниях', has(news, 'Напоминания о сроках планов — «Настройки» → «Напоминания»'), line(news, 'Напоминания о'))
   check('«Что нового» — строка о «Недавно удалённом»', has(news, 'Удалённое теперь можно вернуть'), line(news, 'Удалённое теперь'))
   check('«Что нового» — строка о «Спросить ИИ»', has(news, '«Спросить ИИ» — новый значок на «Главной»'), line(news, 'Спросить ИИ'))
+  check('«Что нового» — строка о «Рядом»', has(news, 'под «Добавить запись», — «Рядом»'), line(news, '«Рядом»'))
   check('«Что нового» — строка о копии данных',has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
@@ -886,7 +887,10 @@ async function scenario() {
     line(launched, 'Лукойл'),
   )
 
+  // Сосед остаётся в общей базе на время демо: там его быть не должно. Дальше он чужой — убирается.
+  await nearbyScenario()
   await demoScenario()
+  await nearbyBase(`apps.delete('zloty')`)
 
   // ─ Service worker: без него нет ни офлайна, ни автообновления.
   const worker = await run(`Promise.race([
@@ -3289,6 +3293,14 @@ async function askScenario() {
   const labels = await run(`[...document.querySelectorAll('[aria-label="Вопрос"] [role="radio"]')].map((el) => el.textContent.trim()).join(', ')`)
   check('вопросы — три готовых и свой', labels === 'На чём экономить, Что скоро по машине, Что изменилось, Свой вопрос', labels)
   check('на экране сказано: заметки уходят как есть', has(opened, 'Заметки уходят как есть — проверьте в «Показать текст»'), line(opened, 'Заметки'))
+  // Период ставится под вопрос (Р-43), пока его не выбрали рукой.
+  const spans = []
+  for (const label of ['На чём экономить', 'Что изменилось', 'Что скоро по машине']) {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(300)
+    spans.push(await run(`document.querySelector('[aria-label="Период"] [aria-checked="true"]')?.textContent.trim() ?? ''`))
+  }
+  check('период — под вопрос: экономить — «Квартал», изменилось — «Месяц», скоро — «7 дней»', spans.join(', ') === 'Квартал, Месяц, 7 дней', spans.join(', '))
   const lit = await run(`document.querySelector('.tab[aria-current="page"]')?.textContent.trim() ?? ''`)
   check('в нижней панели ни одна вкладка не подсвечена, как у «Настроек»', lit === '', lit)
 
@@ -3314,6 +3326,113 @@ async function askScenario() {
   await run('history.back()')
   await waitFor(HOME_READY, 'главный экран после «Назад» из «Спросить ИИ»')
   check('«Назад» из «Спросить ИИ» — на главный', (await run('location.hash')) === '#/', await run('location.hash'))
+}
+
+/**
+ * Одно действие в общей базе `nearby` (Я-58 «FamilyCore»). Открывается, как
+ * у ядра: без номера версии, базы ещё нет — заводится с хранилищем `apps`.
+ */
+const nearbyBase = (work) =>
+  run(`new Promise((done, fail) => {
+    const open = indexedDB.open('nearby')
+    open.onupgradeneeded = () => open.result.createObjectStore('apps', { keyPath: 'key' })
+    open.onerror = () => fail(open.error)
+    open.onsuccess = () => {
+      const base = open.result
+      const tx = base.transaction('apps', 'readwrite')
+      const apps = tx.objectStore('apps')
+      const asked = ${work}
+      tx.oncomplete = () => { base.close(); done(asked.result) }
+      tx.onerror = () => { base.close(); fail(tx.error) }
+    }
+  })`)
+
+/** Строки «Рядом» на экране через « | »; блока нет — пусто. */
+const nearbyRows = async () =>
+  plainSpaces(await run(`[...document.querySelectorAll('.nearby__row')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')`))
+
+/**
+ * «Рядом» (Р-43, Я-58 «FamilyCore»): сосед положил свой повод в общую базу —
+ * на «Главной» строка, которая ведёт на его экран. Своя база, не демо; сосед
+ * остаётся в базе — его убирает общий сценарий после демо.
+ */
+async function nearbyScenario() {
+  const home = async () => {
+    await go('/')
+    await waitFor(HOME_READY, 'главный экран для «Рядом»')
+    await sleep(500)
+  }
+  const SWITCH = `byText('.fold__btn', 'Рядом')?.closest('section').querySelector('.check input')`
+  const settingsReady = `document.querySelector('.fold__btn') !== null`
+
+  await home()
+  check('соседей нет — нет и блока «Рядом»', (await run(`document.querySelector('[aria-label="Рядом"]') === null`)) === true, await nearbyRows())
+
+  await nearbyBase(`(() => {
+    const d = new Date()
+    const today = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((each) => String(each).padStart(2, '0')).join('-')
+    return apps.put({ key: 'zloty', value: { name: 'Злотые', path: '/Zloty/', computedOn: today, attention: [{ label: 'Регулярные не внесены', count: 1, day: today, link: '/entries' }] } })
+  })()`)
+  await reload()
+  await waitFor(`document.querySelector('.nearby__row') !== null`, 'строка «Рядом»')
+  const shown = await nearbyRows()
+  const href = await run(`document.querySelector('.nearby__row')?.getAttribute('href') ?? ''`)
+  check('«Рядом»: «Злотые: регулярные не внесены · 1», одной строкой', shown.startsWith('Злотые: регулярные не внесены · 1') && !shown.includes(' | '), shown)
+  check('строка «Рядом» ведёт на экран соседа', href === '/Zloty/#/entries', href)
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const box = await run(`(() => {
+    const page = document.documentElement
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
+    const block = rect('[aria-label="Рядом"]')
+    return {
+      height: rect('.nearby__row').height,
+      sideways: page.scrollWidth - page.clientWidth,
+      between: block.top >= rect('.journal__add').bottom && block.bottom <= rect('.filters').top,
+    }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check('«Рядом» — под «Добавить запись», над отбором', box?.between === true, JSON.stringify(box))
+  check('на ширине 320 строка «Рядом» не ниже 44 px, прокрутки вбок нет', box?.height >= 44 && box.sideways <= 0, JSON.stringify(box))
+
+  // ─ Форма записи начинается там же, где без соседей: блока над ней нет.
+  await act(`byText('button', 'Добавить запись')?.click()`)
+  await sleep(700)
+  check('открыта форма записи — «Рядом» нет', has(await screen(), 'Новая запись') && (await nearbyRows()) === '', await nearbyRows())
+  await act(`byText('button', 'Отмена')?.click()`)
+  await waitFor(`document.querySelector('.nearby__row') !== null`, '«Рядом» после закрытия формы')
+  check('форму закрыли — «Рядом» снова есть', (await nearbyRows()) === shown, await nearbyRows())
+
+  // ─ Выключатель в «Настройках»: прячет блок, переживает перезагрузку, включается обратно.
+  await go('/settings')
+  await unfold('Рядом')
+  const setting = await screen()
+  check(
+    '«Настройки» → «Рядом»: галочка стоит, сказано, что видят соседи',
+    (await act(`return ${SWITCH}?.checked`)) === true && has(setting, 'один повод — «штрафы не оплачены»') && has(setting, 'только на этом устройстве'),
+    line(setting, 'Соседи видят'),
+  )
+  await act(`${SWITCH}?.click()`)
+  await sleep(500)
+  await home()
+  check('выключили — на «Главной» «Рядом» нет', (await nearbyRows()) === '', await nearbyRows())
+  await reload()
+  await sleep(700)
+  check('после перезагрузки «Рядом» по-прежнему нет', (await nearbyRows()) === '', await nearbyRows())
+  await go('/settings')
+  await reload(settingsReady, 'настройки для «Рядом»')
+  await unfold('Рядом')
+  await waitFor(`document.querySelector('.check input') !== null`, 'выключатель «Рядом»')
+  check('после перезагрузки галочка снята', (await act(`return ${SWITCH}?.checked`)) === false)
+  await act(`${SWITCH}?.click()`)
+  await sleep(500)
+  // Раскрытое помнит устройство: остальным проверкам — как было.
+  await act(`byText('.fold__btn', 'Рядом')?.click()`)
+  await sleep(300)
+  await home()
+  check('включили обратно — «Рядом» есть', (await nearbyRows()) === shown, await nearbyRows())
 }
 
 /**
@@ -3348,6 +3467,10 @@ async function demoScenario() {
 
   const home = await plain()
   check('в демо сверху полоса «Демо»', has(home, 'Демо: данные выдуманные'), flat(home))
+  // Сосед в общей базе лежит (`nearbyScenario`), но рядом с выдуманным не показывается.
+  const shared = async () => JSON.stringify(await nearbyBase('apps.getAll()'))
+  const sharedBefore = await shared()
+  check('в демо «Рядом» нет, хотя сосед зовёт', (await nearbyRows()) === '', await nearbyRows())
   await act(`document.querySelector('[aria-label="Справка"]')?.click()`)
   await sleep(700)
   const demoHelp = await screen()
@@ -3361,7 +3484,7 @@ async function demoScenario() {
   await sleep(300)
   check('на «Главной» демо — строка «Планы: пора — 2»', has(home, 'Планы: пора — 2'), flat(line(home, 'Планы:')))
   check('в демо вкладка «Маршруты» есть', (await tabsText()) === ALL_TABS, await tabsText())
-  check('демо — в своей базе avto-demo', (await databases()) === 'avto, avto-demo, family', await databases())
+  check('демо — в своей базе avto-demo', (await databases()) === 'avto, avto-demo, family, nearby', await databases())
   const carNames = await act(`return [...field('filter-car').options].map((option) => option.textContent.trim()).join(', ')`)
   check('в журнале демо две машины', carNames === 'Все машины, Солярис, Нива', carNames)
   const todayShown = await run(
@@ -3569,6 +3692,12 @@ async function demoScenario() {
 
   // ─ Импорта в демо нет (Я-44 «FamilyCore»): ни поля, ни выбора машины.
   await go('/settings')
+  const demoSections = await run(`[...document.querySelectorAll('section.block:not(.fold--sub) > .fold__head .fold__btn')].map((el) => el.textContent.trim()).join(', ')`)
+  check(
+    'в демо разделы «Настроек» прежние: «Рядом» нет',
+    demoSections === 'Напоминания, Копия данных, Машины, Валюта, Импорт записей, Недавно удалённое, Демо-данные, О приложении',
+    demoSections,
+  )
   await unfold('Импорт записей')
   check(
     'в демо импорта нет: «В демо импорта нет», поля для ответа нет',
@@ -3602,6 +3731,8 @@ async function demoScenario() {
     `${demoCopy?.name}; ${line(demoRestored, 'Ничего не')}`,
   )
 
+  check('демо в общую базу nearby не пишет', sharedBefore.includes('Злотые') && (await shared()) === sharedBefore, await shared())
+
   // ─ Выход: свои записи на месте, полосы нет, демо-база стёрта.
   await unfold('Демо-данные')
   await accept()
@@ -3617,7 +3748,7 @@ async function demoScenario() {
     has(back, 'Лукойл') && has(back, '1 запись') && !has(back, 'Демо: данные выдуманные'),
     flat(back),
   )
-  check('после выхода демо-база стёрта', (await databases()) === 'avto, family', await databases())
+  check('после выхода демо-база стёрта', (await databases()) === 'avto, family, nearby', await databases())
 }
 
 /** Синхронизация с подставным репозиторием: первый проход и правка «с другого устройства». */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RESET_TEXT } from '../modules/log/stats.ts'
-import { askPeriod, askText, OWN_QUESTION } from '../shared/core/ask.ts'
+import { ASK_SPANS, askChoice, askPeriod, askSpans, askText, OWN_QUESTION } from '../shared/core/ask.ts'
 import { askMarkdown } from '../summary/ask-sections.ts'
 import { ASK_QUESTIONS, ASK_RULES, ASK_UNKNOWN } from './ask.ts'
 
@@ -10,6 +10,16 @@ describe('вопросы «Спросить ИИ»', () => {
     const ids = ASK_QUESTIONS.map((each) => each.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids).not.toContain(OWN_QUESTION)
+  })
+
+  it('период — свой у вопроса; «Всё время» никто не просит', () => {
+    const spans = ASK_QUESTIONS.map((each) => [each.label, askChoice(ASK_QUESTIONS, each.id, [], { span: null, sections: null }).span])
+    expect(spans).toEqual([
+      ['На чём экономить', 'quarter'],
+      ['Что скоро по машине', 'week'],
+      ['Что изменилось', 'month'],
+    ])
+    expect(askSpans(ASK_QUESTIONS)).toEqual(ASK_SPANS)
   })
 
   it('каждый просит отвечать по данным, с основанием и говорить, чего не хватает', () => {
