@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Parking, ParkingVisit } from '../app/model.ts'
+import { UNDO_HINT } from '../deleted.ts'
 import { KIND_TEXTS, kindOf, PLACE_KIND_LABELS, PLACE_KINDS, type PlaceKind } from '../modules/parking/kinds.ts'
 import {
   buildParking,
@@ -506,7 +507,7 @@ function ParkingForm({
           ) : (
             <p>
               Вместе с местом «{base.where}» {plural(count, ['удалится', 'удалятся', 'удалятся'])} {visitsCount(count)} — и
-              на других устройствах после синхронизации. Это не отменить.
+              на других устройствах после синхронизации. {UNDO_HINT}
             </p>
           )}
           <div className="row row--wrap">
@@ -644,7 +645,7 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
 
       {asking && base ? (
         <div className="panel confirm">
-          <p>Удалить отметку? Это не отменить.</p>
+          <p>Удалить отметку? {UNDO_HINT}</p>
           <div className="row">
             <button
               type="button"

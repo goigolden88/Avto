@@ -27,8 +27,8 @@ export default defineConfig({
     },
   }),
 
-  // Тесты ядра гоняет CI ядра; здесь — только свои.
+  // Тесты ядра и «Звонка» гоняет CI каждого у себя; здесь — только свои.
   test: {
-    exclude: [...configDefaults.exclude, 'src/shared/**'],
+    exclude: [...configDefaults.exclude, 'src/shared/**', 'zvonok/**'],
   },
 })

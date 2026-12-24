@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { db } from '../app/core.ts'
 import type { Car } from '../app/model.ts'
+import { UNDO_HINT } from '../deleted.ts'
 import {
   activeCars,
   buildCar,
@@ -136,7 +137,7 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                         <p>
                           Вместе с «{car.name}» {plural(count, ['удалится', 'удалятся', 'удалятся'])}{' '}
                           {entriesCount(count)} журнала — и на других устройствах после
-                          синхронизации. Это не отменить.
+                          синхронизации. {UNDO_HINT}
                         </p>
                         {!car.archived && (
                           <p className="muted">Если машина продана — уберите её в архив: записи останутся в журнале.</p>

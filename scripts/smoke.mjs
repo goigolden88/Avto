@@ -23,8 +23,8 @@
  * скелет Авто-3 (главный экран, «Настройки», валюта, синхронизация, работа
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
- * (#24), планы (#34), двойной тап (#55), копия данных (#56). Проверки
- * прибавляются вместе с экранами.
+ * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
+ * удалённое» (#67). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -265,6 +265,8 @@ const foldSummary = (title) =>
 /** Вкладки нижней панели через запятую. */
 const TABS_TEXT = `[...document.querySelectorAll('.tab')].map((el) => el.textContent.trim()).join(', ')`
 const ALL_TABS = 'Главная, Маршруты, Планы'
+/** Чем кончается вопрос перед удалением. */
+const UNDO_HINT = 'Вернуть можно: «Настройки» → «Недавно удалённое».'
 const TWO_TABS = 'Главная, Планы'
 
 /** Вкладки, когда панель уже заполнена: до чтения базы она пустая (Р-38). */
@@ -272,6 +274,19 @@ async function tabsText() {
   await waitFor(`document.querySelector('.tab') !== null`, 'вкладки внизу')
   return run(TABS_TEXT)
 }
+
+/**
+ * Базы с данными через запятую. Базы клиента «Звонка» (Р-39) в списке нет: она
+ * заводится, когда встал работник, — к первой проверке то успевает, то нет.
+ */
+const DATABASES = `indexedDB.databases().then((list) => list.map((each) => each.name).filter((name) => name !== 'zvonok').sort().join(', '))`
+
+/**
+ * Что страница спрашивала у сервера звонков: до «Включить напоминания» и в демо —
+ * ничего. Сам прогон звонок не включает: ответил бы настоящий сервер.
+ */
+const bellRequests = () =>
+  run(`performance.getEntriesByType('resource').map((each) => each.name).filter((name) => name.includes('zvonok')).join(', ')`)
 
 /** Красный ли итог у «Копии данных» — класс `error`, а не цвет. */
 const backupAlarm = () =>
@@ -654,7 +669,7 @@ async function scenario() {
   const tabs = await tabsText()
   check('пустая база: внизу две вкладки — «Главная» и «Планы» (Р-28, Р-38)', tabs === TWO_TABS, tabs)
   check('свежей установке «Что нового» не показано', !has(start, 'Что нового'))
-  const database = await run(`indexedDB.databases().then((list) => list.map((each) => each.name).sort().join(', '))`)
+  const database = await run(DATABASES)
   check(
     'база данных называется avto, рядом — общая база семьи family (Р-01, Я-35 «FamilyCore»)',
     database === 'avto, family',
@@ -744,9 +759,9 @@ async function scenario() {
   const settingsFolds = await run(
     `[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim() + ':' + el.getAttribute('aria-expanded')).join(', ')`,
   )
-  const settingsTitles = ['Синхронизация', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Маршруты и места', 'Демо-данные', 'О приложении']
+  const settingsTitles = ['Синхронизация', 'Напоминания', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Маршруты и места', 'Недавно удалённое', 'Демо-данные', 'О приложении']
   check(
-    'настройки открываются шестерёнкой: восемь разделов по порядку, все свёрнуты',
+    'настройки открываются шестерёнкой: десять разделов по порядку, все свёрнуты',
     settingsFolds === settingsTitles.map((title) => `${title}:false`).join(', '),
     settingsFolds,
   )
@@ -760,6 +775,19 @@ async function scenario() {
     (await foldSummary('Копия данных')) === '· копии нет' && (await backupAlarm()) === true,
     await foldSummary('Копия данных'),
   )
+  // Напоминания (Р-39): выключены — о чём они, без полей звонка; сервер не спрошен.
+  await unfold('Напоминания')
+  const bellOff = await screen()
+  check(
+    '«Напоминания» выключены: сказано, о чём они; часа и тихих часов нет, сервер звонков не зван',
+    has(bellOff, 'Уведомление в день срока плана') && has(bellOff, 'ещё и за 2 недели') && !has(bellOff, 'Напоминать в') && (await bellRequests()) === '',
+    `${await foldSummary('Напоминания')}; ${line(bellOff, 'Уведомление')}; ${await bellRequests()}`,
+  )
+  await unfold('Недавно удалённое')
+  check('«Недавно удалённое» пусто, пока ничего не удаляли', has(await screen(), 'Удалённая запись появится здесь'), line(await screen(), 'Пусто'))
+  // Раскрытое помнит устройство: список удалённого мешал бы проверкам «машины на экране больше нет».
+  await act(`for (const title of ['Напоминания', 'Недавно удалённое']) byText('.fold__btn', title).click()`)
+  await sleep(300)
   await unfold('Импорт записей')
   const noCars = await screen()
   check(
@@ -809,6 +837,8 @@ async function scenario() {
   check('«Что нового» — строка о «Что впереди»', has(news, 'На «Главной» — «Что впереди»'), line(news, 'Что впереди'))
   check('«Что нового» — строка об итоге года', has(news, 'в «Итогах» появится «Год по месяцам»'), line(news, 'Итог года'))
   check('«Что нового» — строка о спрятанной вкладке «Маршруты»', has(news, 'а вход — «Настройки» → «Маршруты и места»'), line(news, 'Маршруты и места'))
+  check('«Что нового» — строка о напоминаниях', has(news, 'Напоминания о сроках планов — «Настройки» → «Напоминания»'), line(news, 'Напоминания о'))
+  check('«Что нового» — строка о «Недавно удалённом»', has(news, 'Удалённое теперь можно вернуть'), line(news, 'Удалённое теперь'))
   check('«Что нового» — строка о копии данных',has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
@@ -1348,7 +1378,7 @@ async function routesScenario() {
   await act(`document.querySelector('.trip')?.click()`)
   await sleep(500)
   await tap('Удалить', 300)
-  check('удаление поездки спрашивает подтверждение', has(await screen(), 'Удалить поездку? Это не отменить.'))
+  check('удаление поездки спрашивает подтверждение', has(await screen(), `Удалить поездку? ${UNDO_HINT}`))
   await tap('Удалить', 800)
   check('поездка удалена — у маршрута «поездок нет»', has(await blockText('через центр'), 'поездок нет') && (await liveTrips()) === 1, flat(await blockText('через центр')))
 
@@ -1376,7 +1406,7 @@ async function routesScenario() {
   await tapIn('по МКАД и Ленинскому', 'Править')
   await tap('Удалить', 300)
   const ask = await screen()
-  check('удаление маршрута: сколько поездок уйдёт, «не отменить»', has(ask, 'удалится 1 поездка') && has(ask, 'Это не отменить'), flat(line(ask, 'удалится')))
+  check('удаление маршрута: сколько поездок уйдёт, где вернуть', has(ask, 'удалится 1 поездка') && has(ask, UNDO_HINT), flat(line(ask, 'удалится')))
   await tap('Удалить с поездками', 800)
   check('маршрут удалён вместе с поездками', (await ranked()) === 'через центр' && (await liveTrips()) === 0, `${await ranked()}; поездок ${await liveTrips()}`)
 
@@ -1642,7 +1672,7 @@ async function parkingsScenario() {
   await act(`document.querySelector('.visit--noted')?.click()`)
   await sleep(500)
   await tap('Удалить', 300)
-  check('удаление отметки спрашивает подтверждение', has(await screen(), 'Удалить отметку? Это не отменить.'))
+  check('удаление отметки спрашивает подтверждение', has(await screen(), `Удалить отметку? ${UNDO_HINT}`))
   await tap('Удалить', 800)
   check('отметка удалена — по 2 отметкам', has(await screen(), '— по 2 отметкам') && (await liveVisits()) === 2, flat(line(await screen(), 'по 2')))
 
@@ -1701,7 +1731,7 @@ async function parkingsScenario() {
   await openPlace('вдоль забора у работы')
   await tap('Править')
   await tap('Удалить', 300)
-  check('удаление места: сколько отметок уйдёт, «не отменить»', has(await screen(), 'удалятся 2 отметки') && has(await screen(), 'Это не отменить'), flat(line(await screen(), 'удалятся')))
+  check('удаление места: сколько отметок уйдёт, где вернуть', has(await screen(), 'удалятся 2 отметки') && has(await screen(), UNDO_HINT), flat(line(await screen(), 'удалятся')))
   await tap('Удалить с отметками', 800)
   check(
     'место удалено вместе с отметками, экран — список мест',
@@ -2037,7 +2067,7 @@ async function plansScenario() {
   check('правка плана видна в списке', (await order()).includes('ТО-2 у дилера'), await order())
   await openPlan('ТО-2 у дилера')
   await tap('Удалить', 300)
-  check('удаление плана спрашивает подтверждение', has(await screen(), 'Удалить план «ТО-2 у дилера»? Это не отменить.'))
+  check('удаление плана спрашивает подтверждение', has(await screen(), `Удалить план «ТО-2 у дилера»? ${UNDO_HINT}`))
   await tap('Удалить', 800)
   check('план удалён', !(await order()).includes('ТО-2') && (await plansInBase()).length === 3, await order())
 
@@ -2976,7 +3006,7 @@ async function journalScenario() {
   await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Мойка'))?.click()`)
   await sleep(500)
   await tap('Удалить', 300)
-  check('удаление записи спрашивает подтверждение', has(await screen(), 'Удалить запись? Это не отменить.'))
+  check('удаление записи спрашивает подтверждение', has(await screen(), `Удалить запись? ${UNDO_HINT}`))
   await tap('Удалить', 800)
   journal = await rows()
   check('запись удалена, осталась одна', has(await screen(), '1 запись') && !has(journal, 'Мойка'), journal)
@@ -2996,8 +3026,8 @@ async function journalScenario() {
   await tap('Удалить', 400)
   const ask = await screen()
   check(
-    'удаление машины с записями: сколько удалится, «не отменить», архив вместо',
-    has(ask, 'удалится 1 запись журнала') && has(ask, 'Это не отменить') && has(ask, 'В архив') && has(ask, 'Удалить с записями'),
+    'удаление машины с записями: сколько удалится, где вернуть, архив вместо',
+    has(ask, 'удалится 1 запись журнала') && has(ask, UNDO_HINT) && has(ask, 'В архив') && has(ask, 'Удалить с записями'),
     flat(line(ask, 'удалит')),
   )
   await tap('В архив', 800)
@@ -3117,6 +3147,27 @@ async function journalScenario() {
     has(totals, '1 запись') && !has(totals, 'Газпром') && has(totals, 'мало данных'),
     flat(line(totals, 'записям')),
   )
+
+  // ─ «Недавно удалённое» (Я-54 «FamilyCore»): заправка возвращается — расчёты прежние.
+  await go('/settings')
+  await unfold('Недавно удалённое')
+  await waitFor(`document.querySelector('.deleted__row') !== null`, 'список удалённого')
+  // Строка ищется, а не берётся первой: выше стоят удаления «с другого устройства», их время — свежее.
+  const goneRow = `[...document.querySelectorAll('.deleted__row')].find((el) => el.textContent.includes('Заправка'))`
+  const gone = await run(`${goneRow}?.innerText ?? ''`)
+  check('удалённая заправка — в списке: вид, сумма и день', has(gone, `Заправка, 2 830,50 $, ${dateShown}`), flat(gone))
+  await act(`${goneRow}.querySelector('button').click()`)
+  await waitFor(`document.querySelector('#root').innerText.includes('Вернулось: Заправка')`, 'заправка вернулась')
+  await go('/')
+  await waitFor(HOME_READY, 'журнал после возврата')
+  await sleep(300)
+  journal = await rows()
+  check('вернули из «Настроек» — заправка в журнале, километры и рост цены прежние', has(journal, 'Газпром') && has(journal, '+600 км с прошлой · цена +2 %'), journal)
+  // Дальше прогон ждёт одну запись.
+  await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Газпром'))?.click()`)
+  await sleep(500)
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
 }
 
 /**
@@ -3136,7 +3187,7 @@ async function demoScenario() {
   const rows = () =>
     run(`[...document.querySelectorAll('.entry')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')`)
   const accept = () => run('window.confirm = () => true')
-  const databases = () => run(`indexedDB.databases().then((list) => list.map((each) => each.name).sort().join(', '))`)
+  const databases = () => run(DATABASES)
 
   // ─ Вход из «Настроек».
   await go('/settings')
@@ -3377,6 +3428,14 @@ async function demoScenario() {
     'в демо импорта нет: «В демо импорта нет», поля для ответа нет',
     has(await screen(), 'В демо импорта нет') && (await run(`document.querySelector('.import__text') === null`)) === true,
     line(await screen(), 'импорт'),
+  )
+
+  // ─ Звонок в демо не зовётся (Я-51 «FamilyCore»), хотя срок у планов демо есть.
+  await unfold('Напоминания')
+  check(
+    'в демо «Напоминания» — без звонка: сервер не спрошен ни разу',
+    has(await screen(), 'Уведомление в день срока плана') && !has(await screen(), 'разбудит сервер') && (await bellRequests()) === '',
+    `${await foldSummary('Напоминания')}; ${await bellRequests()}`,
   )
 
   // ─ Копия в демо (#56) — с выдуманными данными: сохраняется и загружается без ошибок.

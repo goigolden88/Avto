@@ -62,6 +62,8 @@ const SCREENS = [
   { name: 'empty-plans', path: '/plans', title: 'Планы', empty: true },
   // «Маршруты и места» есть, только пока вкладка спрятана (Р-38), — в демо раздела нет.
   { name: 'empty-settings', path: '/settings', title: 'Настройки', empty: true, prepare: () => press('Маршруты и места') },
+  // Включённые напоминания (Р-39) — только вне демо: в демо звонка нет.
+  { name: 'empty-reminders', path: '/settings', title: 'Настройки', empty: true, prepare: turnReminders },
   { name: 'home', path: '/', title: 'Авто' },
   // «Месяц» в отборе: стрелки, итоги за месяц, цена километра.
   { name: 'month', path: '/', title: 'Авто', prepare: () => press('Месяц') },
@@ -81,6 +83,7 @@ const SCREENS = [
   { name: 'plans', path: '/plans', title: 'Планы' },
   { name: 'planform', path: '/plans', title: 'Планы', prepare: openEveryPlan },
   { name: 'plandone', path: '/plans', title: 'Планы', prepare: () => press('Сделано') },
+  { name: 'plandelete', path: '/plans', title: 'Планы', prepare: askPlanDelete },
   { name: 'settings', path: '/settings', title: 'Настройки' },
   { name: 'carform', path: '/settings?block=cars', title: 'Настройки', prepare: () => press('Добавить машину') },
   { name: 'help', path: '/help', title: 'Справка' },
@@ -90,6 +93,8 @@ const SCREENS = [
   { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true },
   { name: 'longsum', path: '/', title: 'Авто', prepare: addLongSum, last: true },
   { name: 'longyear', path: '/', title: 'Авто', prepare: openLongYear, last: true },
+  // «Недавно удалённое»: запись с длинным словом и машина со всеми записями.
+  { name: 'deleted', path: '/settings', title: 'Настройки', prepare: openDeleted, last: true },
 ]
 
 /**
@@ -394,6 +399,58 @@ async function openYear(car) {
 async function openLongYear() {
   await addLongSum()
   await openYear('Солярис')
+}
+
+/**
+ * Включает напоминания. Разрешение и молчащий сервер — подставные, до
+ * перезагрузки страницы: настоящий сервер звонков сценарий не зовёт.
+ */
+async function turnReminders() {
+  await run(`(() => {
+    Object.defineProperty(Notification, 'permission', { configurable: true, get: () => 'granted' });
+    Notification.requestPermission = async () => 'granted';
+    window.fetch = async () => { throw new TypeError('сети нет'); };
+  })()`)
+  await openFold('Напоминания')
+  await press('Включить напоминания')
+  await waitFor(`document.querySelector('input[type="time"]')`, 'поле «Напоминать в»')
+  await settle()
+}
+
+/** Вопрос перед удалением плана. */
+async function askPlanDelete() {
+  await tapFirst('.plan__open, .plan button')
+  await press('Удалить')
+}
+
+/** Раскрывает блок по заголовку, если он свёрнут. */
+async function openFold(title) {
+  await run(`(() => {
+    const fold = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === ${JSON.stringify(title)});
+    if (!fold) throw new Error('нет блока «' + ${JSON.stringify(title)} + '»');
+    if (fold.getAttribute('aria-expanded') === 'false') fold.click();
+  })()`)
+  await settle()
+}
+
+/** Удаляет запись с длинным словом и машину с записями; второй вид экрана — уже удалены. */
+async function openDeleted() {
+  await openFold('Недавно удалённое')
+  if (await run(`Boolean(document.querySelector('.deleted__row'))`)) return
+  await openPath('/')
+  await addLongSum()
+  await run(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes(${JSON.stringify(LONG_WORD)})).click()`)
+  await settle()
+  await press('Удалить')
+  await press('Удалить')
+  await openPath('/settings')
+  await openFold('Машины')
+  await run(`[...document.querySelectorAll('.car')].find((el) => el.textContent.includes('Нива')).click()`)
+  await settle()
+  await press('Удалить')
+  await press('Удалить с записями')
+  await waitFor(`document.querySelectorAll('.deleted__row').length === 2`, 'два удаления в списке')
+  await settle()
 }
 
 /** Раскрывает все блоки: внутри раскрытого бывают свои, поэтому в несколько проходов. */

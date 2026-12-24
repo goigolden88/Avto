@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Car, Route, Trip } from '../app/model.ts'
+import { UNDO_HINT } from '../deleted.ts'
 import { activeCars, defaultCarId, MISSING_CAR } from '../modules/log/cars.ts'
 import {
   basisText,
@@ -799,7 +800,7 @@ function RouteForm({
           ) : (
             <p>
               Вместе с маршрутом «{base.name}» {plural(count, ['удалится', 'удалятся', 'удалятся'])} {tripsCount(count)} — и
-              на других устройствах после синхронизации. Это не отменить.
+              на других устройствах после синхронизации. {UNDO_HINT}
             </p>
           )}
           <div className="row row--wrap">
@@ -942,7 +943,7 @@ function TripForm({
 
       {asking && base ? (
         <div className="panel confirm">
-          <p>Удалить поездку? Это не отменить.</p>
+          <p>Удалить поездку? {UNDO_HINT}</p>
           <div className="row">
             <button
               type="button"

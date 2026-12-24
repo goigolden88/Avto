@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { db } from '../app/core.ts'
 import type { Car, Entry } from '../app/model.ts'
+import { UNDO_HINT } from '../deleted.ts'
 import { activeCars, MISSING_CAR } from '../modules/log/cars.ts'
 import {
   buildEntry,
@@ -316,7 +317,7 @@ export function EntryForm({
 
       {asking && base ? (
         <div className="panel confirm">
-          <p>Удалить запись? Это не отменить.</p>
+          <p>Удалить запись? {UNDO_HINT}</p>
           <div className="row">
             <button
               type="button"

@@ -11,14 +11,16 @@
  * дня. Ориентир по пробегу (Р-36): «пора» — когда до него дошло показание
  * журнала, а не расчёт; до того — примерная дата по темпу езды
  * (`log/pace.ts`), она не хранится. Есть и дата, и пробег — «пора» по тому,
- * что раньше. Напоминаний нет — о сроке говорят «Планы» и строки на
- * «Главной», когда приложение открыто.
+ * что раньше. О сроке говорят «Планы» и строки на «Главной», а включены
+ * напоминания — и уведомление в день срока (Р-39): о чём оно — здесь, звонок —
+ * `src/notify.ts`.
  *
  * Чистые функции, без React и без базы.
  */
 
 import type { Car, Entry, Plan } from '../../app/model.ts'
 import {
+  addDays,
   addMonths,
   days,
   daysBetween,
@@ -28,6 +30,7 @@ import {
   monthName,
   monthOf,
   plural,
+  toDateStr,
   type DateStr,
 } from '../../shared/core/dates.ts'
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
@@ -397,6 +400,116 @@ export function doneText(plan: Plan): string {
   if (plan.doneDate === undefined) return ''
   const done = `сделано ${formatDateLoose(plan.doneDate)}`
   return plan.entryId === undefined ? `${done} · без траты` : done
+}
+
+// ─── Напоминание о сроке (Р-39) ────────────────────────────────────────────
+
+/**
+ * Тема «Срок плана». Имя уходит на сервер звонков, поэтому условное; после
+ * выпуска не меняется и другой теме не достаётся.
+ */
+export const REMIND_TOPIC = 't1'
+
+/** За сколько дней до срока зовёт ещё раз план с редким повтором. */
+export const EARLY_DAYS = 14
+
+/** С какого повтора, месяцев, он редкий: раз в год и реже. */
+export const EARLY_FROM_MONTHS = 12
+
+/** На сколько дней вперёд ставятся звонки: дальше сервер их не берёт. */
+export const REMIND_DAYS = 60
+
+/** Сколько планов назвать в одном уведомлении, остальные — «и ещё N». */
+export const REMIND_MAX = 3
+
+/** Сколько дней спустя запоздавший звонок ещё говорит о своём сроке. */
+const LATE_DAYS = 1
+
+const EARLY_WEEKS = EARLY_DAYS / DAYS_PER_WEEK
+
+/** `EARLY_DAYS` словами: «2 недели» — после «через» и «за». */
+export const REMIND_EARLY_TEXT = `${EARLY_WEEKS} ${plural(EARLY_WEEKS, ['неделю', 'недели', 'недель'])}`
+
+/**
+ * О каких планах напомнить в день `day`: срок (у «с… по…» — первый день) —
+ * в этот день, у повтора раз в год и реже — ещё и через `EARLY_DAYS` дней.
+ * Прошедший срок не зовёт: о нём строка на «Главной». Сделанный, удалённый,
+ * без срока, с испорченной датой — молчит; планы машины в архиве и удалённой —
+ * тоже. По ориентиру пробега не зовёт: его день — расчёт, а не срок.
+ */
+export function plansToRemind(plans: readonly Plan[], cars: readonly Car[], day: DateStr): Plan[] {
+  const silent = new Set(cars.filter((car) => car.archived || car.deleted).map((car) => car.id))
+  const early = addDays(day, EARLY_DAYS)
+  const now: Plan[] = []
+  const soon: Plan[] = []
+  for (const plan of [...plans].sort(byId)) {
+    if (plan.deleted || plan.doneDate !== undefined || silent.has(plan.carId)) continue
+    if (plan.date === day) now.push(plan)
+    else if (plan.date === early && (everyOf(plan) ?? 0) >= EARLY_FROM_MONTHS) soon.push(plan)
+  }
+  return [...now, ...soon]
+}
+
+/**
+ * Дни, в которые есть о чём напомнить: от вчера — звонок мог опоздать — на
+ * `REMIND_DAYS` вперёд от `day`.
+ */
+export function remindDays(plans: readonly Plan[], cars: readonly Car[], day: DateStr): DateStr[] {
+  const all = Array.from({ length: LATE_DAYS + REMIND_DAYS + 1 }, (_, index) => addDays(day, index - LATE_DAYS))
+  return all.filter((each) => plansToRemind(plans, cars, each).length > 0)
+}
+
+/**
+ * О каких днях говорит пришедший звонок. `waiting` — назначенные звонки, которые
+ * ещё не звонили. Наступившие — их дни: опоздавший со вчера говорит о вчерашнем
+ * сроке, а о сегодняшнем скажет его звонок; телефон молчал сутки — об обоих
+ * сразу. О вчерашнем, если вчера уже звонило, — ни слова: второй раз не зовём.
+ * Ни одного наступившего не помним — сегодня.
+ */
+export function daysOfRing(waiting: readonly Date[], now: Date): DateStr[] {
+  const today = toDateStr(now)
+  const come = waiting.filter((at) => at <= now).map(toDateStr)
+  if (come.length === 0) return [today]
+  const first = addDays(today, -LATE_DAYS)
+  return [...new Set(come)].filter((each) => each >= first).sort()
+}
+
+/** «Пора», «Через 2 недели», а звонок опоздал — «Через 13 дней». */
+function remindHead(plan: Plan, day: DateStr): string {
+  const left = plan.date === undefined ? 0 : daysBetween(day, plan.date)
+  if (left <= 0) return 'Пора'
+  return `Через ${left === EARLY_DAYS ? REMIND_EARLY_TEXT : days(left)}`
+}
+
+/**
+ * Уведомление о планах `plans` (из `plansToRemind`) в день `day`. Один — весь в
+ * заголовке: «Пора: продлить ОСАГО». Несколько — сколько их в заголовке, до
+ * `REMIND_MAX` названий ниже. Машина названа, когда их больше одной. Пусто — null.
+ */
+export function remindText(plans: readonly Plan[], cars: readonly Car[], day: DateStr): { title: string; body: string } | null {
+  const active = activeCars(cars)
+  const nameOf = (plan: Plan) => {
+    const car = active.length > 1 ? active.find((each) => each.id === plan.carId) : undefined
+    return car ? `${plan.what} (${car.name})` : plan.what
+  }
+  const [first] = plans
+  if (!first) return null
+  if (plans.length === 1) {
+    const term = termText(first)
+    return { title: `${remindHead(first, day)}: ${nameOf(first)}`, body: `${term.charAt(0).toUpperCase()}${term.slice(1)}` }
+  }
+
+  const count = `${plans.length} ${plural(plans.length, ['план', 'плана', 'планов'])}`
+  const heads = [...new Set(plans.map((plan) => remindHead(plan, day)))]
+  const shown = plans.slice(0, REMIND_MAX)
+  const rest = plans.length > shown.length ? ` и ещё ${plans.length - shown.length}` : ''
+  const names = (list: readonly Plan[]) => list.map(nameOf).join(', ')
+  if (heads.length === 1) return { title: `${heads[0]}: ${count}`, body: `${names(shown)}${rest}` }
+  const groups = heads.flatMap((head) => {
+    const own = shown.filter((plan) => remindHead(plan, day) === head)
+    return own.length === 0 ? [] : [`${head}: ${names(own)}`]
+  })
+  return { title: `Планы по машине: ${plans.length}`, body: `${groups.join('. ')}${rest}` }
 }
 
 // ─── Машина и пробег ───────────────────────────────────────────────────────
