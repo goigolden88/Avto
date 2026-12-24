@@ -262,6 +262,17 @@ const foldSummary = (title) =>
     .find((el) => el.textContent.trim() === ${JSON.stringify(title)})
     ?.closest('.fold__head')?.querySelector('.fold__summary')?.textContent.trim() ?? ''`)
 
+/** Вкладки нижней панели через запятую. */
+const TABS_TEXT = `[...document.querySelectorAll('.tab')].map((el) => el.textContent.trim()).join(', ')`
+const ALL_TABS = 'Главная, Маршруты, Планы'
+const TWO_TABS = 'Главная, Планы'
+
+/** Вкладки, когда панель уже заполнена: до чтения базы она пустая (Р-38). */
+async function tabsText() {
+  await waitFor(`document.querySelector('.tab') !== null`, 'вкладки внизу')
+  return run(TABS_TEXT)
+}
+
 /** Красный ли итог у «Копии данных» — класс `error`, а не цвет. */
 const backupAlarm = () =>
   run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Копия данных')
@@ -640,8 +651,8 @@ async function scenario() {
   )
   const link = await run(`document.querySelector('link[rel="manifest"]')?.getAttribute('href') ?? 'нет'`)
   check(`страница ссылается на ${BASE}${MANIFEST}`, link === `${BASE}${MANIFEST}`, link)
-  const tabs = await run(`[...document.querySelectorAll('.tab')].map((el) => el.textContent.trim()).join(', ')`)
-  check('внизу три вкладки — «Главная», «Маршруты» и «Планы» (Р-24, Р-28)', tabs === 'Главная, Маршруты, Планы', tabs)
+  const tabs = await tabsText()
+  check('пустая база: внизу две вкладки — «Главная» и «Планы» (Р-28, Р-38)', tabs === TWO_TABS, tabs)
   check('свежей установке «Что нового» не показано', !has(start, 'Что нового'))
   const database = await run(`indexedDB.databases().then((list) => list.map((each) => each.name).sort().join(', '))`)
   check(
@@ -723,8 +734,8 @@ async function scenario() {
   await run('history.back()')
   await waitFor(HOME_READY, 'главный экран после «Назад» из справки')
   check('«Назад» из справки — на главный', (await run('location.hash')) === '#/', await run('location.hash'))
-  const helpTabs = await run(`[...document.querySelectorAll('.tab')].map((el) => el.textContent.trim()).join(', ')`)
-  check('в нижней панели справки нет', helpTabs === 'Главная, Маршруты, Планы', helpTabs)
+  const helpTabs = await tabsText()
+  check('в нижней панели справки нет', helpTabs === TWO_TABS, helpTabs)
 
   // ─ Настройки: шестерёнкой, разделы свёрнуты.
   await act(`document.querySelector('[aria-label="Настройки"]')?.click()`)
@@ -733,9 +744,9 @@ async function scenario() {
   const settingsFolds = await run(
     `[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim() + ':' + el.getAttribute('aria-expanded')).join(', ')`,
   )
-  const settingsTitles = ['Синхронизация', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Демо-данные', 'О приложении']
+  const settingsTitles = ['Синхронизация', 'Копия данных', 'Машины', 'Валюта', 'Импорт записей', 'Маршруты и места', 'Демо-данные', 'О приложении']
   check(
-    'настройки открываются шестерёнкой: семь разделов по порядку, все свёрнуты',
+    'настройки открываются шестерёнкой: восемь разделов по порядку, все свёрнуты',
     settingsFolds === settingsTitles.map((title) => `${title}:false`).join(', '),
     settingsFolds,
   )
@@ -797,6 +808,7 @@ async function scenario() {
   check('«Что нового» — строка о «Без траты»', has(news, 'Планы: «Сделано» теперь можно и без суммы'), line(news, 'без суммы'))
   check('«Что нового» — строка о «Что впереди»', has(news, 'На «Главной» — «Что впереди»'), line(news, 'Что впереди'))
   check('«Что нового» — строка об итоге года', has(news, 'в «Итогах» появится «Год по месяцам»'), line(news, 'Итог года'))
+  check('«Что нового» — строка о спрятанной вкладке «Маршруты»', has(news, 'а вход — «Настройки» → «Маршруты и места»'), line(news, 'Маршруты и места'))
   check('«Что нового» — строка о копии данных',has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
@@ -1012,6 +1024,7 @@ async function backupScenario() {
   await sleep(1000)
   const empty = await dump()
   check('база стёрта: записей нет, «копии нет»', wiped === 'стёрта' && total(empty) === 0 && (await foldSummary('Копия данных')) === '· копии нет', counts(empty))
+  check('база пуста — вкладок снова две', (await tabsText()) === TWO_TABS, await tabsText())
 
   await unfold('Копия данных')
   const picked = await act(`
@@ -1028,6 +1041,7 @@ async function backupScenario() {
     same(after, before) && has(await screen(), `Загружено записей: ${total(before)}`),
     `${line(await screen(), 'Загружено')}; ${counts(after)}`,
   )
+  check('маршруты приехали из файла — вкладка появилась сама, без перезагрузки', (await tabsText()) === ALL_TABS, await tabsText())
   const cars = before.cars.filter((car) => !car.deleted && !car.archived).length
   check('машины видны сразу, без перезагрузки', (await foldSummary('Машины')).startsWith(`· ${cars}`), await foldSummary('Машины'))
   check('поле выбора сброшено: тот же файл выбирается второй раз', (await run(`document.querySelector('[name="backup-file"]').files.length`)) === 0)
@@ -1129,16 +1143,96 @@ async function routesScenario() {
     })`)
   const MINUTE = 60_000
 
-  // ─ Вкладка: пусто — подсказка про две точки и маршрут.
+  // ─ Пусто — вкладки нет (Р-38): по старой ссылке экран открывается, и вкладка
+  // видна, пока он открыт.
+  await go('/routes/parkings')
+  check('пустые «Места» по ссылке: вкладка «Маршруты» на это время видна', (await tabsText()) === ALL_TABS, await tabsText())
   await go('/')
-  await act(`[...document.querySelectorAll('.tab')].find((el) => el.textContent.trim() === 'Маршруты')?.click()`)
-  await waitFor(READY, 'вкладка «Маршруты»')
+  check('ушли, ничего не заведя, — вкладки снова две', (await tabsText()) === TWO_TABS, await tabsText())
+
+  // Вход — из «Настроек»: раздел раскрыт, кнопка под палец, ничего не вылезает.
+  const enter = async () => {
+    await go('/settings')
+    await unfold('Маршруты и места')
+    await act(`byText('a', 'Открыть «Маршруты»')?.click()`)
+    await waitFor(READY, '«Маршруты» из «Настроек»')
+  }
+  await go('/settings')
+  await unfold('Маршруты и места')
+  for (const width of [320, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: true })
+    await sleep(300)
+    const box = await run(`(() => {
+      const link = [...document.querySelectorAll('a')].find((el) => el.textContent.trim() === 'Открыть «Маршруты»')
+      const { left, right, height } = link.getBoundingClientRect()
+      return { left, right, height, over: link.scrollWidth - link.clientWidth, edge: document.documentElement.clientWidth }
+    })()`)
+    check(
+      `«Открыть „Маршруты“» на ширине ${width}: от 44 px и целиком`,
+      box?.height >= 44 && box.left >= 0 && box.right <= box.edge && box.over <= 0,
+      JSON.stringify(box),
+    )
+  }
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  // ─ Вкладка: пусто — подсказка про две точки и маршрут.
+  await enter()
   const empty = await screen()
   check(
-    'вкладка «Маршруты»: пусто — «сначала две точки, потом маршрут»',
-    (await run('location.hash')) === '#/routes' && has(empty, 'Маршрутов пока нет') && has(empty, 'Сначала заведите две точки'),
-    flat(empty),
+    '«Настройки» → «Открыть „Маршруты“»: пусто — «сначала две точки, потом маршрут», вкладка видна',
+    (await run('location.hash')) === '#/routes' &&
+      has(empty, 'Маршрутов пока нет') &&
+      has(empty, 'Сначала заведите две точки') &&
+      (await tabsText()) === ALL_TABS,
+    `${await tabsText()}; ${flat(empty)}`,
   )
+
+  // ─ Завели точку — вкладка осталась; удалили — пропала после ухода, а не на экране.
+  await tap('Добавить точку')
+  await act(`set(field('point-name'), 'Проба'); set(field('point-city'), 'Псков')`)
+  await sleep(200)
+  await tap('Сохранить', 800)
+  await go('/')
+  check('завели точку — на «Главной» вкладок три', (await tabsText()) === ALL_TABS, await tabsText())
+  await go('/settings')
+  check(
+    'вкладка видна — раздела «Маршруты и места» в «Настройках» нет',
+    (await act(`return byText('.fold__btn', 'О приложении') !== undefined && byText('.fold__btn', 'Маршруты и места') === undefined`)) === true,
+  )
+  await go('/')
+  // Каждый новый вид панели при запуске — в список: «пусто, потом все три», без «двух» между ними.
+  const watcher = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `
+      window.__tabsSeen = []
+      new MutationObserver(() => {
+        if (!document.querySelector('.tabs')) return
+        const now = ${TABS_TEXT}
+        if (window.__tabsSeen.at(-1) !== now) window.__tabsSeen.push(now)
+      }).observe(document, { childList: true, subtree: true, characterData: true })
+    `,
+  })
+  await reload()
+  check('после перезапуска вкладок три', (await tabsText()) === ALL_TABS, await tabsText())
+  await sleep(500)
+  const seen = await run('window.__tabsSeen')
+  check('при запуске вкладки не прыгают: панель пустая, потом сразу все', seen?.filter((each) => each !== '').join(' | ') === ALL_TABS, JSON.stringify(seen))
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: watcher.identifier })
+
+  await go('/routes')
+  await waitFor(READY, 'вкладка «Маршруты»')
+  await unfold('Точки')
+  await openPoint('Проба')
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+  check(
+    'удалили последнюю точку — на самом экране вкладка ещё есть',
+    has(await screen(), 'Точек пока нет') && (await tabsText()) === ALL_TABS,
+    await tabsText(),
+  )
+  await go('/')
+  check('ушли с экрана — вкладок две', (await tabsText()) === TWO_TABS, await tabsText())
+  await enter()
 
   // ─ Точки: имя и город обязательны; город второй — из первой.
   await tap('Добавить точку')
@@ -1424,7 +1518,7 @@ async function parkingsScenario() {
   await act(`byText('a', 'Места ›')?.click()`)
   await waitFor(READY, 'экран мест')
   const empty = await screen()
-  const tabs = await run(`[...document.querySelectorAll('.tab')].map((el) => el.textContent.trim()).join(', ')`)
+  const tabs = await tabsText()
   check(
     'экран «Места» по ссылке: пусто — подсказка о трёх видах мест и отметках, вкладки внизу нет',
     (await run('location.hash')) === '#/routes/parkings' &&
@@ -1433,7 +1527,7 @@ async function parkingsScenario() {
       has(empty, 'Сначала заведите место') &&
       ['парковка', 'участок дороги', 'прочее'].every((kind) => has(empty, kind)) &&
       has(empty, 'Потом ставьте отметки') &&
-      tabs === 'Главная, Маршруты, Планы',
+      tabs === ALL_TABS,
     `${await run('location.hash')}; ${tabs}; ${flat(empty)}`,
   )
   await act(`byText('a', '‹ Маршруты')?.click()`)
@@ -3069,6 +3163,7 @@ async function demoScenario() {
   await waitFor(HOME_READY, 'журнал демо после справки')
   await sleep(300)
   check('на «Главной» демо — строка «Планы: пора — 2»', has(home, 'Планы: пора — 2'), flat(line(home, 'Планы:')))
+  check('в демо вкладка «Маршруты» есть', (await tabsText()) === ALL_TABS, await tabsText())
   check('демо — в своей базе avto-demo', (await databases()) === 'avto, avto-demo, family', await databases())
   const carNames = await act(`return [...field('filter-car').options].map((option) => option.textContent.trim()).join(', ')`)
   check('в журнале демо две машины', carNames === 'Все машины, Солярис, Нива', carNames)
