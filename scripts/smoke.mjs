@@ -795,7 +795,8 @@ async function scenario() {
     line(news, 'Парковки стали'),
   )
   check('«Что нового» — строка о «Без траты»', has(news, 'Планы: «Сделано» теперь можно и без суммы'), line(news, 'без суммы'))
-  check('«Что нового» — строка о копии данных', has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
+  check('«Что нового» — строка о «Что впереди»', has(news, 'На «Главной» — «Что впереди»'), line(news, 'Что впереди'))
+  check('«Что нового» — строка о копии данных',has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
   await unfold('Валюта')
@@ -1687,7 +1688,8 @@ async function parkingsScenario() {
 /**
  * Планы (#34, Р-28): третья вкладка, подсказка на пустой, план с машиной
  * по умолчанию, «по» раньше «с» — не сохранить, порядок и пометки, ориентир
- * по пробегу с последним пробегом журнала, строка «пора» на «Главной»,
+ * по пробегу с последним пробегом журнала, строка «пора» и «Что впереди» на
+ * «Главной», расчётная дата и «пора по пробегу» (#61, Р-36),
  * правка и удаление, «Сделано» с отменой и с сохранением, свёрнутое
  * «Сделано» помнится. Машина к этому моменту одна — «Солярис 2», в журнале
  * одна заправка сегодня с пробегом 10 000 км. Записи из «Сделано»
@@ -1826,15 +1828,106 @@ async function plansScenario() {
     has(belt, `к 120 000 км · сейчас 10 000 км (${shown(today).slice(0, 5)})`) && has(belt, 'без срока') && has(belt, 'совет мастера'),
     flat(belt),
   )
+  check('показание одно — вместо даты причина', has(belt, 'дата появится, когда будет три показания за месяц'), flat(belt))
+  const service = await rowText('ТО-2')
+  check('у срока впереди — «через 30 дней»', has(service, `срок ${shown(await dayInPage(30))} · через 30 дней`), flat(service))
 
-  // ─ «Главная»: строка «пора» со ссылкой на «Планы».
-  await go('/')
-  await waitFor(`document.querySelector('.plans-line') !== null`, 'строка о планах на «Главной»')
-  const homeLine = await run(`document.querySelector('.plans-line')?.innerText ?? ''`)
-  check('на «Главной» — «Планы: пора — 2» со ссылкой', has(homeLine, 'Планы: пора — 2') && has(homeLine, 'На «Планы»'), flat(homeLine))
-  await act(`byText('a', 'На «Планы»')?.click()`)
+  // ─ «Главная»: строка «пора» и «Что впереди», нажимаются целиком — на «Планы».
+  const homeLine = async () => {
+    await go('/')
+    await waitFor(`document.querySelector('.plans-line') !== null`, 'строка о планах на «Главной»')
+    return (await run(`document.querySelector('.plans-line')?.innerText ?? ''`)).replace(/[  ]/g, ' ')
+  }
+  const dueLine = await homeLine()
+  check('на «Главной» — «Планы: пора — 2» со ссылкой', has(dueLine, 'Планы: пора — 2') && has(dueLine, 'На «Планы»'), flat(dueLine))
+  check('под ней — «Что впереди: ТО-2 — через 30 дней»', has(dueLine, 'Что впереди: ТО-2 — через 30 дней'), flat(dueLine))
+  await act(`document.querySelector('.plans-line')?.click()`)
   await waitFor(READY, '«Планы» по ссылке с «Главной»')
   check('ссылка ведёт на «Планы»', (await run('location.hash')) === '#/plans', await run('location.hash'))
+
+  // ─ Темп езды (#61, Р-36): ещё два показания — и у ориентира расчётная дата с
+  // основанием. Пробег в журнале дошёл до ориентира — «пора по пробегу».
+  const paceIds = ['01JPACE0000000000000000001', '01JPACE0000000000000000002']
+  /** Показания для темпа — мимо экрана: 50 км в день до сегодняшних 10 000 км. */
+  const putPace = async (deleted) => {
+    const { carId } = (await plansInBase())[0]
+    const records = await Promise.all(
+      [
+        [-40, 8000],
+        [-20, 9000],
+      ].map(async ([offset, odometer], i) => ({
+        id: paceIds[i],
+        updatedAt: new Date().toISOString(),
+        carId,
+        kind: 'wash',
+        date: await dayInPage(offset),
+        amount: 500,
+        odometer,
+        ...(deleted ? { deleted: true } : {}),
+      })),
+    )
+    await run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const tx = open.result.transaction('entries', 'readwrite')
+        for (const record of ${JSON.stringify(records)}) tx.objectStore('entries').put(record)
+        tx.oncomplete = () => { open.result.close(); done(true) }
+      }
+    })`)
+  }
+  await addPlan({ what: 'сменить свечи', odometer: '10 500' })
+  await putPace(false)
+  // Записаны мимо экрана: «Планы» перечитают журнал, когда откроются заново.
+  await homeLine()
+  await go('/plans')
+  await waitFor(READY, '«Планы» с темпом')
+  const plugs = await rowText('сменить свечи')
+  const paceFrom = shown(await dayInPage(-40))
+  check(
+    'темп есть — у ориентира расчётная дата и основание',
+    has(plugs, 'к 10 500 км · сейчас около 10 000 км · примерно через неделю') &&
+      has(plugs, `по 3 показаниям с ${paceFrom.slice(6) === today.slice(0, 4) ? paceFrom.slice(0, 5) : paceFrom}, 50 км в день`),
+    flat(plugs),
+  )
+  const soonLine = await homeLine()
+  check('на «Главной» — примерная дата ближайшим', has(soonLine, 'Что впереди: сменить свечи — примерно через неделю · ТО-2 — через 30 дней'), flat(soonLine))
+
+  await tap('Добавить запись')
+  await tap('Мойка', 300)
+  await act(`set(field('amount'), '300'); set(field('odometer'), '10800')`)
+  await sleep(200)
+  await tap('Сохранить', 1000)
+  const reachedLine = await homeLine()
+  check(
+    'запись с пробегом больше ориентира — на «Главной» «Планы: пора — 3», а впереди план не назван',
+    has(reachedLine, 'Планы: пора — 3') && !has(reachedLine, 'сменить свечи'),
+    flat(reachedLine),
+  )
+  await go('/plans')
+  await waitFor(READY, '«Планы» после записи с пробегом')
+  const reached = await rowText('сменить свечи')
+  check(
+    'в списке — «пора по пробегу» с показанием журнала, план среди «пора»',
+    has(reached, `пора по пробегу: 10 800 км (${shown(today).slice(0, 5)})`) &&
+      (await order()) === 'поменять щётки | заменить колодки | сменить свечи | ТО-2 | заменить ремень ГРМ',
+    `${flat(reached)}; ${await order()}`,
+  )
+
+  // За собой: дальше сценарий ждёт прежние планы и одну запись в журнале.
+  await openPlan('сменить свечи')
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+  await putPace(true)
+  await go('/')
+  await waitFor(HOME_READY, 'журнал после темпа')
+  await act(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes('Мойка'))?.click()`)
+  await sleep(500)
+  await tap('Удалить', 300)
+  await tap('Удалить', 800)
+  const left = await run(`[...document.querySelectorAll('.entry')].map((el) => el.textContent.trim()).join(' | ')`)
+  check('записи темпа убраны — в журнале снова одна заправка', has(left, 'Лукойл') && !has(left, ' | '), left)
+  await go('/plans')
+  await waitFor(READY, '«Планы» без темпа')
 
   // ─ Правка и удаление.
   await openPlan('ТО-2')
@@ -3128,13 +3221,14 @@ async function demoScenario() {
   const demoPlans = (await screen()).replace(/[  ]/g, ' ')
   const demoStates = await run(`[...document.querySelectorAll('.plan__state')].map((el) => el.textContent.trim()).join(', ')`)
   check(
-    'в демо на «Планах» — просроченный, «пора» «с… по…», регулярный, без срока с ориентиром и последним пробегом',
+    'в демо на «Планах» — просроченный, «пора» «с… по…», регулярный, без срока с ориентиром, расчётной датой и основанием',
     demoStates === 'просрочено, пора' &&
       (await run(`document.querySelectorAll('.plan').length`)) === 4 &&
       / с \d\d\.\d\d\.\d{4} по \d\d\.\d\d\.\d{4}/.test(demoPlans) &&
-      /срок \d\d\.\d\d\.\d{4} · каждые 12 мес\./.test(demoPlans) &&
+      /срок \d\d\.\d\d\.\d{4} · через 30 дней · каждые 12 мес\./.test(demoPlans) &&
       has(demoPlans, 'без срока') &&
-      /к [\d ]+ км · сейчас [\d ]+ км \(\d\d\.\d\d/.test(demoPlans),
+      /к [\d ]+ км · сейчас около [\d ]+ км · примерно /.test(demoPlans) &&
+      /по \d+ показани[а-я]+ с [\d.]+, \d+ км в день/.test(demoPlans),
     `${demoStates}; ${flat(demoPlans)}`,
   )
   check('в демо — один сделанный план в блоке «Сделано»', (await foldSummary('Сделано')) === '· 1', await foldSummary('Сделано'))

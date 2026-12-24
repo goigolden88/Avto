@@ -1,6 +1,6 @@
 /**
  * Планы ремонта и ТО по машине (Р-28): форма плана, пришёл ли срок,
- * порядок списка, ориентир по пробегу рядом с последним пробегом журнала
+ * порядок списка, примерная дата по пробегу (Р-36), что впереди
  * и «Сделано» — записью журнала или без траты, — и обратный ход, «Вернуть в
  * планы» (Р-34).
  *
@@ -8,19 +8,33 @@
  * «с… по…» — «с») не позже сегодня: в сам день — «пора», после даты (у
  * «с… по…» — после «по») — «просрочено». Регулярный (Р-29) — срок датой с
  * повтором каждые N месяцев: «Сделано» заводит следующий план от своего
- * дня. Ориентир по пробегу справочный: на срок не влияет (Р-11).
- * Напоминаний нет — о сроке говорят «Планы» и строка на «Главной», когда
- * приложение открыто.
+ * дня. Ориентир по пробегу (Р-36): «пора» — когда до него дошло показание
+ * журнала, а не расчёт; до того — примерная дата по темпу езды
+ * (`log/pace.ts`), она не хранится. Есть и дата, и пробег — «пора» по тому,
+ * что раньше. Напоминаний нет — о сроке говорят «Планы» и строки на
+ * «Главной», когда приложение открыто.
  *
  * Чистые функции, без React и без базы.
  */
 
 import type { Car, Entry, Plan } from '../../app/model.ts'
-import { addMonths, formatDateLoose, isDateStr, lastDayOf, monthOf, type DateStr } from '../../shared/core/dates.ts'
+import {
+  addMonths,
+  days,
+  daysBetween,
+  formatDateLoose,
+  isDateStr,
+  lastDayOf,
+  monthName,
+  monthOf,
+  plural,
+  type DateStr,
+} from '../../shared/core/dates.ts'
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
 import { KIND_LABELS, newDraft, withKind, type EntryDraft } from '../log/entries.ts'
 import { formatNumber, numberInput, parseNumber } from '../log/numbers.ts'
-import { lastTaken, parseOdometer, readingDay } from '../log/odometer.ts'
+import { parseOdometer, readingDay } from '../log/odometer.ts'
+import { dayOfKm, kmAt, PACE_WHY, paceText, type Mileage } from '../log/pace.ts'
 
 // ─── Форма ─────────────────────────────────────────────────────────────────
 
@@ -161,9 +175,50 @@ export function buildPlan(draft: PlanDraft, base: Plan | undefined, id: string, 
 
 // ─── Срок ──────────────────────────────────────────────────────────────────
 
+/** Пробег машин на сегодня — по id машины (`mileagesOf`, `log/pace.ts`). */
+export type Mileages = ReadonlyMap<string, Mileage>
+
+/** Журнала нет — планы только по датам. */
+const NO_MILEAGES: Mileages = new Map()
+
+/** Ориентир плана, км. Испорченный (приехал синхронизацией) — нет его. */
+function targetOf(plan: Plan): number | undefined {
+  return typeof plan.odometer === 'number' && Number.isFinite(plan.odometer) ? plan.odometer : undefined
+}
+
+/** Показание журнала, которое дошло до ориентира плана. Не дошло или нет его — null. */
+function reachedAt(plan: Plan, mileage: Mileage | undefined): { date: DateStr; km: number } | null {
+  const target = targetOf(plan)
+  return target !== undefined && mileage !== undefined && mileage.last.km >= target ? mileage.last : null
+}
+
 /**
- * Где план в списке: `overdue` и `due` — срок пришёл; `later` — срок
- * впереди; `none` — без срока; `done` — сделан.
+ * Примерная дата плана по пробегу (Р-36): когда машина дойдёт до ориентира,
+ * если ехать нынешним темпом. Не хранится. Нет ориентира, пробега или темпа
+ * и когда журнал уже дошёл — null. Не позже сегодня — по расчёту проехали,
+ * а в журнале этого ещё нет.
+ */
+export function odometerDate(plan: Plan, mileage: Mileage | undefined): DateStr | null {
+  const target = targetOf(plan)
+  if (target === undefined || !mileage?.pace || reachedAt(plan, mileage)) return null
+  return dayOfKm(target, mileage.last, mileage.pace)
+}
+
+/** Когда план: срок — точный, дата по пробегу — примерная (`about`). */
+export type When = { date: DateStr; about: boolean }
+
+/** Ближайшее из срока и расчётной даты. Испорченный срок — не срок. Нет ни того, ни другого — null. */
+export function whenOf(plan: Plan, mileage: Mileage | undefined): When | null {
+  const term = plan.date !== undefined && isDateStr(plan.date) ? plan.date : null
+  const about = odometerDate(plan, mileage)
+  if (about !== null && (term === null || about < term)) return { date: about, about: true }
+  return term === null ? null : { date: term, about: false }
+}
+
+/**
+ * Где план в списке: `overdue` и `due` — срок или пробег пришёл; `later` —
+ * срок или расчётная дата впереди; `none` — ни того, ни другого; `done` —
+ * сделан.
  */
 export type PlanState = 'overdue' | 'due' | 'later' | 'none' | 'done'
 
@@ -175,25 +230,29 @@ export const STATE_LABELS: Partial<Record<PlanState, string>> = {
 
 /**
  * Состояние плана в день `day`. Испорченная дата (приехала синхронизацией)
- * срока не даёт — план без срока; испорченное «по» — срок одной датой.
+ * срока не даёт; испорченное «по» — срок одной датой. «Пора» по пробегу —
+ * только по показанию журнала: расчётная дата, и прошедшая, — это `later`.
  */
-export function planState(plan: Plan, day: DateStr): PlanState {
+export function planState(plan: Plan, day: DateStr, mileages: Mileages = NO_MILEAGES): PlanState {
   if (plan.doneDate !== undefined) return 'done'
-  if (plan.date === undefined || !isDateStr(plan.date)) return 'none'
-  if (plan.date > day) return 'later'
-  const end = plan.until !== undefined && isDateStr(plan.until) ? plan.until : plan.date
-  return end < day ? 'overdue' : 'due'
+  if (plan.date !== undefined && isDateStr(plan.date) && plan.date <= day) {
+    const end = plan.until !== undefined && isDateStr(plan.until) ? plan.until : plan.date
+    return end < day ? 'overdue' : 'due'
+  }
+  const mileage = mileages.get(plan.carId)
+  if (reachedAt(plan, mileage)) return 'due'
+  return whenOf(plan, mileage) ? 'later' : 'none'
 }
 
-/** Пришёл ли срок несделанного плана: дата, у «с… по…» — «с», не позже `day`. */
-export function isDue(plan: Plan, day: DateStr): boolean {
-  const state = planState(plan, day)
+/** Пришёл ли срок несделанного плана: дата, у «с… по…» — «с», не позже `day`, или пробег по журналу. */
+export function isDue(plan: Plan, day: DateStr, mileages: Mileages = NO_MILEAGES): boolean {
+  const state = planState(plan, day, mileages)
   return state === 'due' || state === 'overdue'
 }
 
-/** Сколько живых несделанных планов, у которых пришёл срок, — для строки на «Главной». */
-export function dueCount(plans: readonly Plan[], day: DateStr): number {
-  return plans.filter((plan) => !plan.deleted && isDue(plan, day)).length
+/** Сколько живых несделанных планов, у которых пришёл срок или пробег, — для строки на «Главной». */
+export function dueCount(plans: readonly Plan[], day: DateStr, mileages: Mileages = NO_MILEAGES): number {
+  return plans.filter((plan) => !plan.deleted && isDue(plan, day, mileages)).length
 }
 
 /** Строка на «Главной»: «Планы: пора — 2». */
@@ -203,9 +262,10 @@ export function dueLineText(count: number): string {
 
 const byId = (a: Plan, b: Plan) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-const byDate = (a: Plan, b: Plan) => {
-  const left = a.date ?? ''
-  const right = b.date ?? ''
+/** По дате, которую даёт `dateOf`; в один день — по заведению. */
+const byDate = (dateOf: (plan: Plan) => DateStr) => (a: Plan, b: Plan) => {
+  const left = dateOf(a)
+  const right = dateOf(b)
   return left !== right ? (left < right ? -1 : 1) : byId(a, b)
 }
 
@@ -213,34 +273,123 @@ const byDate = (a: Plan, b: Plan) => {
 export type PlanList = { open: Plan[]; done: Plan[] }
 
 /**
- * Порядок списка. Сверху — срок пришёл: просроченные, за ними «пора», по дате;
- * дальше — со сроком впереди, от ближайшего; внизу — без срока, в порядке
- * заведения. Сделанные — свежие сверху.
+ * Порядок списка. Сверху — просроченные, за ними «пора» — по сроку и по
+ * пробегу, у которого дата — день показания; дальше — по ближайшему из срока
+ * и расчётной даты; внизу — без того и другого, в порядке заведения.
+ * Сделанные — свежие сверху.
  */
-export function listPlans(plans: readonly Plan[], day: DateStr): PlanList {
+export function listPlans(plans: readonly Plan[], day: DateStr, mileages: Mileages = NO_MILEAGES): PlanList {
   const live = plans.filter((plan) => !plan.deleted)
-  const of = (state: PlanState) => live.filter((plan) => planState(plan, day) === state)
+  const of = (state: PlanState) => live.filter((plan) => planState(plan, day, mileages) === state)
+  const byTerm = byDate((plan) => plan.date ?? '')
+  const bySince = byDate((plan) => {
+    const reached = reachedAt(plan, mileages.get(plan.carId))?.date
+    const term = plan.date !== undefined && isDateStr(plan.date) ? plan.date : undefined
+    return [term, reached].filter((each) => each !== undefined).sort()[0] ?? ''
+  })
+  const byWhen = byDate((plan) => whenOf(plan, mileages.get(plan.carId))?.date ?? '')
   const done = of('done').sort((a, b) => {
     const left = a.doneDate ?? ''
     const right = b.doneDate ?? ''
     return left !== right ? (left < right ? 1 : -1) : byId(b, a)
   })
   return {
-    open: [...of('overdue').sort(byDate), ...of('due').sort(byDate), ...of('later').sort(byDate), ...of('none').sort(byId)],
+    open: [...of('overdue').sort(byTerm), ...of('due').sort(bySince), ...of('later').sort(byWhen), ...of('none').sort(byId)],
     done,
   }
 }
 
+// ─── Когда — словами ───────────────────────────────────────────────────────
+
+/** Дальше стольких дней у срока — только дата, без «через… дней». */
+export const COUNTDOWN_DAYS = 90
+
+/** Меньше стольких дней до расчётной даты — «через… недели», дальше — месяц. */
+export const ABOUT_SOON_DAYS = 45
+
+/** Дальше стольких месяцев расчётная дата — «больше чем через два года». */
+export const ABOUT_FAR_MONTHS = 24
+
+/** `ABOUT_FAR_MONTHS` словами: поменялось оно — меняется и фраза. */
+export const ABOUT_FAR_TEXT = 'больше чем через два года'
+
+const DAYS_PER_WEEK = 7
+
+/** До точного срока: «сегодня», «завтра», «через 28 дней». */
+function countdownText(date: DateStr, day: DateStr): string {
+  const left = daysBetween(day, date)
+  if (left === 0) return 'сегодня'
+  return left === 1 ? 'завтра' : `через ${days(left)}`
+}
+
+/** «в мае», а в другой год — «в феврале 2027». */
+function inMonth(date: DateStr, day: DateStr): string {
+  // Предложный падеж: «январь» → «январе», «май» → «мае», «март» → «марте».
+  const month = `${monthName(Number(date.slice(5, 7))).replace(/[ьй]$/, '')}е`
+  return date.slice(0, 4) === day.slice(0, 4) ? `в ${month}` : `в ${month} ${date.slice(0, 4)}`
+}
+
+/** Расчётная дата словами: дни, недели, месяц или «больше чем через два года». Прошла — пусто. */
+function aboutText(date: DateStr, day: DateStr): string {
+  const left = daysBetween(day, date)
+  if (left <= 0) return ''
+  if (date > addMonthsToDay(day, ABOUT_FAR_MONTHS)) return ABOUT_FAR_TEXT
+  if (left >= ABOUT_SOON_DAYS) return `примерно ${inMonth(date, day)}`
+  if (left < DAYS_PER_WEEK) return `примерно ${countdownText(date, day)}`
+  const weeks = Math.round(left / DAYS_PER_WEEK)
+  return `примерно через ${weeks === 1 ? 'неделю' : `${weeks} ${plural(weeks, ['неделю', 'недели', 'недель'])}`}`
+}
+
 /**
  * Срок словами: «срок 12.10.2026», «срок 20.04.2027 · каждые 6 мес.»,
- * «с 01.10.2026 по 31.10.2026», «без срока».
+ * «с 01.10.2026 по 31.10.2026», «без срока». С `day` — сегодня — рядом
+ * со сроком, который сегодня или впереди не дальше `COUNTDOWN_DAYS`, ещё и
+ * «через 28 дней»; у «с… по…» — до «с».
  */
-export function termText(plan: Plan): string {
+export function termText(plan: Plan, day?: DateStr): string {
   if (plan.date === undefined) return 'без срока'
-  if (plan.until !== undefined) return `с ${formatDateLoose(plan.date)} по ${formatDateLoose(plan.until)}`
+  const left = day !== undefined && isDateStr(plan.date) ? daysBetween(day, plan.date) : -1
+  const soon = day !== undefined && left >= 0 && left <= COUNTDOWN_DAYS ? ` · ${countdownText(plan.date, day)}` : ''
+  if (plan.until !== undefined) return `с ${formatDateLoose(plan.date)} по ${formatDateLoose(plan.until)}${soon}`
   const every = everyOf(plan)
-  const term = `срок ${formatDateLoose(plan.date)}`
+  const term = `срок ${formatDateLoose(plan.date)}${soon}`
   return every === undefined ? term : `${term} · каждые ${every} мес.`
+}
+
+// ─── «Что впереди» ─────────────────────────────────────────────────────────
+
+/** На сколько дней вперёд смотрит «Главная» и сколько планов называет. */
+export const AHEAD_DAYS = 30
+export const AHEAD_MAX = 2
+
+export const AHEAD_TITLE = 'Что впереди'
+
+/**
+ * Ближайшие планы для «Главной»: до `AHEAD_MAX` на `AHEAD_DAYS` дней вперёд, по
+ * сроку или расчётной дате. Те, у которых уже «пора», — в своей строке, здесь
+ * их нет; машина в архиве — тоже. По расчёту уже проехали, а в журнале ещё
+ * нет — план здесь: иначе он пропал бы с «Главной» до следующей заправки.
+ */
+export function plansAhead(plans: readonly Plan[], cars: readonly Car[], day: DateStr, mileages: Mileages): Plan[] {
+  const archived = new Set(cars.filter((car) => car.archived).map((car) => car.id))
+  return listPlans(plans, day, mileages)
+    .open.filter((plan) => {
+      if (archived.has(plan.carId) || planState(plan, day, mileages) !== 'later') return false
+      const when = whenOf(plan, mileages.get(plan.carId))
+      return when !== null && daysBetween(day, when.date) <= AHEAD_DAYS
+    })
+    .slice(0, AHEAD_MAX)
+}
+
+/** «Что впереди: ОСАГО — через 12 дней · Масло — примерно через 3 недели». Планов нет — пусто. */
+export function aheadLineText(plans: readonly Plan[], day: DateStr, mileages: Mileages): string {
+  const items = plans.flatMap((plan) => {
+    const when = whenOf(plan, mileages.get(plan.carId))
+    if (!when) return []
+    const text = when.about ? aboutText(when.date, day) || 'по расчёту уже, проверьте одометр' : countdownText(when.date, day)
+    return [`${plan.what} — ${text}`]
+  })
+  return items.length === 0 ? '' : `${AHEAD_TITLE}: ${items.join(' · ')}`
 }
 
 /** «сделано 12.10.2026», без записи журнала — «… · без траты»; в блоке «Сделано». */
@@ -273,29 +422,35 @@ export function planCarOptions(cars: readonly Car[], carId: string): { id: strin
   return options
 }
 
-/** Последний известный пробег машины: показание и день записи. */
-export type Reading = { odometer: number; date: DateStr }
+/** Пробег по расчёту округляется до стольких километров: точнее темп не знает. */
+const ABOUT_KM = 100
+
+/** Ориентир по пробегу: строка и под ней — основание расчёта или почему его нет. Пусто — нечего сказать. */
+export type OdometerLines = { text: string; note: string }
 
 /**
- * Последний пробег машины по журналу — последнее взятое показание, тем же
- * правилом, что «Итоги» (Р-32, `log/odometer.ts`): самое позднее по дате, в
- * один день — большее; не сошедшееся с соседними не берётся. Нет — null.
+ * Ориентир по пробегу словами (Р-36): «к 120 000 км · сейчас около 113 100 км ·
+ * примерно в мае», под ним — «по 14 показаниям с 03.06, 38 км в день». Темпа
+ * нет — последний пробег журнала и почему нет даты; журнал дошёл до ориентира —
+ * «пора по пробегу». Пробега в журнале нет — только «к 120 000 км». Ориентира
+ * нет — пусто.
  */
-export function lastReading(carId: string, entries: readonly Entry[]): Reading | null {
-  const last = lastTaken(carId, entries)
-  return last && { odometer: last.km, date: last.date }
-}
-
-/**
- * Ориентир по пробегу словами: «к 120 000 км · сейчас 112 340 км (12.10)».
- * Пробега в журнале нет — только «к 120 000 км». Ориентира нет — пусто.
- */
-export function odometerText(plan: Plan, reading: Reading | null, day: DateStr): string {
-  if (plan.odometer === undefined) return ''
+export function odometerText(plan: Plan, mileage: Mileage | undefined, day: DateStr): OdometerLines {
+  const goal = targetOf(plan)
+  if (goal === undefined) return { text: '', note: '' }
   // Неразрывный пробел: число не отрывается от «км» на узком экране.
-  const target = `к ${formatNumber(plan.odometer, 0)} км`
-  if (!reading) return target
-  return `${target} · сейчас ${formatNumber(reading.odometer, 0)} км (${readingDay(reading.date, day)})`
+  const km = (value: number) => `${formatNumber(value, 0)} км`
+  const target = `к ${km(goal)}`
+  if (!mileage) return { text: target, note: '' }
+
+  const { last, pace, why } = mileage
+  const known = `${km(last.km)} (${readingDay(last.date, day)})`
+  if (reachedAt(plan, mileage)) return { text: `пора по пробегу: ${known}`, note: '' }
+  if (!pace) return { text: `${target} · сейчас ${known}`, note: PACE_WHY[why] }
+
+  const about = `около ${km(Math.round(kmAt(last, pace, day) / ABOUT_KM) * ABOUT_KM)}`
+  const when = aboutText(dayOfKm(goal, last, pace), day) || 'по расчёту — уже, проверьте одометр'
+  return { text: `${target} · сейчас ${about} · ${when}`, note: paceText(pace, day) }
 }
 
 // ─── «Сделано» ─────────────────────────────────────────────────────────────

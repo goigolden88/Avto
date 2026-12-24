@@ -4,7 +4,9 @@ import { db } from '../app/core.ts'
 import type { Car, Entry, Plan } from '../app/model.ts'
 import { activeCars, defaultCarId } from '../modules/log/cars.ts'
 import type { EntryDraft } from '../modules/log/entries.ts'
+import { mileagesOf } from '../modules/log/pace.ts'
 import {
+  aheadLineText,
   buildPlan,
   carLabel,
   completePlan,
@@ -15,12 +17,12 @@ import {
   dueCount,
   dueLineText,
   EMPTY_HINT,
-  lastReading,
   listPlans,
   newPlanDraft,
   odometerText,
   planCarOptions,
   planDraftOf,
+  plansAhead,
   planState,
   reopenPlan,
   reopenQuestion,
@@ -51,10 +53,10 @@ type Mode =
 
 /**
  * Вкладка «Планы» (Р-28): ремонт и ТО по машине — со сроком, «с… по…»,
- * регулярные (Р-29) или без срока. Сверху — планы, у которых срок пришёл, с
- * пометкой «пора» или «просрочено»; дальше — со сроком, от ближайшего;
- * внизу — без срока. У ориентира по пробегу — последний пробег машины из
- * журнала.
+ * регулярные (Р-29) или без срока. Сверху — планы, у которых пришёл срок или
+ * пробег, с пометкой «пора» или «просрочено»; дальше — по ближайшему из срока
+ * и расчётной даты; внизу — без того и другого. У ориентира по пробегу —
+ * пробег на сегодня и примерная дата по темпу езды, под ними основание (Р-36).
  *
  * «Сделано» открывает новую запись «Ремонт» с текстом и заметкой плана (вид
  * можно сменить), над ней — «Без траты» (Р-34): план закрывается датой, без
@@ -133,7 +135,8 @@ function Overview({
   const { cars, entries } = log
   const day = today()
   const active = activeCars(cars)
-  const list = listPlans(plans, day)
+  const mileages = mileagesOf(entries, day)
+  const list = listPlans(plans, day, mileages)
 
   function add() {
     const carId = defaultCarId(cars, entries, mainId)
@@ -181,8 +184,8 @@ function Overview({
         <section className="block">
           <ul className="plain entries">
             {list.open.map((plan) => {
-              const state = STATE_LABELS[planState(plan, day)]
-              const odometer = odometerText(plan, lastReading(plan.carId, entries), day)
+              const state = STATE_LABELS[planState(plan, day, mileages)]
+              const odometer = odometerText(plan, mileages.get(plan.carId), day)
               const carFound = cars.some((car) => car.id === plan.carId && !car.deleted)
               return (
                 <li key={plan.id} className="plan">
@@ -192,9 +195,10 @@ function Overview({
                       {state && <span className="plan__state">{state}</span>}
                     </span>
                     <span className="muted">
-                      {carLabel(plan.carId, cars)} · {termText(plan)}
+                      {carLabel(plan.carId, cars)} · {termText(plan, day)}
                     </span>
-                    {odometer && <span className="muted">{odometer}</span>}
+                    {odometer.text && <span className="plan__odometer">{odometer.text}</span>}
+                    {odometer.note && <span className="muted">{odometer.note}</span>}
                     {plan.note && <span className="muted">{plan.note}</span>}
                   </button>
                   {/* Машины нет — запись «Ремонт» некуда записать. */}
@@ -275,19 +279,27 @@ function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<un
   )
 }
 
-/** Строка на «Главной»: срок пришёл — сколько таких планов, со ссылкой. Нет таких — ничего. */
-export function PlansLine() {
+/**
+ * Планы на «Главной»: у скольких пришёл срок или пробег, и под этим — «Что
+ * впереди» (Р-36). Нет ни того, ни другого — ничего; журнал или планы ещё не
+ * прочитаны — тоже: строка появляется сразу целиком. Нажимается вся.
+ */
+export function PlansLine({ log }: { log: LogData | null }) {
   const { plans } = usePlans()
-  if (!plans) return null
-  const count = dueCount(plans, today())
-  if (count === 0) return null
+  if (!plans || !log) return null
+  const day = today()
+  const mileages = mileagesOf(log.entries, day)
+  const count = dueCount(plans, day, mileages)
+  const ahead = aheadLineText(plansAhead(plans, log.cars, day, mileages), day, mileages)
+  if (count === 0 && !ahead) return null
   return (
-    <section className="block panel timer-line plans-line">
-      <span>{dueLineText(count)}</span>
-      <Link className="link-btn" to="/plans">
-        На «Планы»
-      </Link>
-    </section>
+    <Link className="block panel timer-line plans-line" to="/plans">
+      <span className="plans-line__text">
+        {count > 0 && <span>{dueLineText(count)}</span>}
+        {ahead && <span>{ahead}</span>}
+      </span>
+      <span className="link-btn">На «Планы»</span>
+    </Link>
   )
 }
 

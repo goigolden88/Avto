@@ -4,13 +4,14 @@ import { PERIOD_KINDS, PERIOD_LABELS } from '../modules/log/filter.ts'
 import { FUEL_FIELDS, MISMATCH_PERCENT } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
 import { MAX_KM_PER_DAY, SUSPECT_TEXT } from '../modules/log/odometer.ts'
+import { PACE_NEED_TEXT, PACE_STALE_DAYS } from '../modules/log/pace.ts'
 import { CHEAP_SPAN, EARLY_TEXT } from '../modules/log/stats.ts'
 import { KIND_TEXTS, PLACE_KIND_LABELS, PLACE_KINDS, type PlaceKind } from '../modules/parking/kinds.ts'
 import { RESULTS } from '../modules/parking/visits.ts'
-import { STATE_LABELS, TERM_LABELS, TERMS } from '../modules/plans/plans.ts'
+import { AHEAD_DAYS, AHEAD_MAX, AHEAD_TITLE, STATE_LABELS, TERM_LABELS, TERMS } from '../modules/plans/plans.ts'
 import { TIMER_LIMIT_TEXT } from '../modules/routes/timer.ts'
 import { SOURCE_LABELS } from '../modules/routes/trips.ts'
-import { plural } from '../shared/core/dates.ts'
+import { days, plural } from '../shared/core/dates.ts'
 import { WARN_DAYS } from '../shared/core/token.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 
@@ -30,6 +31,8 @@ const PLACE_KINDS_TEXT = listText(PLACE_KINDS.map((kind) => PLACE_KIND_LABELS[ki
 const resultsText = (kind: PlaceKind) => listText(RESULTS.map((result) => KIND_TEXTS[kind].results[result]), 'или')
 const TERMS_TEXT = listText(TERMS.map((term) => TERM_LABELS[term]), 'или')
 const WARN_TEXT = `${WARN_DAYS} ${plural(WARN_DAYS, ['день', 'дня', 'дней'])}`
+/** После «старше» — родительный: «45 дней», «31 дня». */
+const STALE_TEXT = `${PACE_STALE_DAYS} ${plural(PACE_STALE_DAYS, ['дня', 'дней', 'дней'])}`
 
 /**
  * Справка (Р-30): по разделу на экран, плюс данные и «что делать, если не
@@ -62,7 +65,9 @@ export function Help() {
         </p>
         <p>
           Под шапкой бывают строки: «Идёт замер…» — поездка ещё не закончена, ссылка «На „Маршруты“»; «Планы:{' '}
-          {STATE_LABELS.due} — …» — у планов пришёл срок, ссылка «На „Планы“». После обновления — «Что нового».
+          {STATE_LABELS.due} — …» — у планов пришёл срок или пробег. Под ней «{AHEAD_TITLE}» — ближайшие планы, не
+          больше {AHEAD_MAX}, на {days(AHEAD_DAYS)} вперёд; планов машины в архиве там нет. Нажмите — откроются
+          «Планы». После обновления — «Что нового».
         </p>
         <p>
           Ниже — журнал. Пока машины нет, вместо него — «Завести машину»: без машины записей не завести.
@@ -202,11 +207,22 @@ export function Help() {
         <p>
           Сверху — планы, у которых пришёл срок: «{STATE_LABELS.due}» — в день срока, у «{TERM_LABELS.range}» — с
           первого дня; «{STATE_LABELS.overdue}» — после срока, у «{TERM_LABELS.range}» — после последнего дня. Дальше —
-          со сроком, от ближайшего; внизу — без срока.
+          от ближайшего: по сроку или по дате, посчитанной из пробега; внизу — планы без того и другого.
         </p>
         <p>
-          Ориентир по пробегу — справочный: рядом с ним последний пробег машины из журнала, на срок он не влияет. Точка
-          или запятая перед тремя цифрами — разделитель тысяч, как в пробеге записи.
+          Ориентир по пробегу: пробег на сегодня и дату приложение считает само — по показаниям из журнала, вписывать
+          пробег каждый день не нужно. Дата примерная: одна дальняя поездка её сдвинет, а летний темп не знает зимы.
+          Под ней — по скольким показаниям посчитано и сколько километров в день выходит.
+        </p>
+        <p>
+          «{STATE_LABELS.due} по пробегу» — только когда до ориентира дошёл пробег, вписанный в журнал. По расчёту уже
+          проехали, а в журнале ещё нет — приложение попросит проверить одометр. У плана и срок, и ориентир —{' '}
+          «{STATE_LABELS.due}» по тому, что раньше.
+        </p>
+        <p>
+          Даты по пробегу нет, пока в журнале не наберётся {PACE_NEED_TEXT}, и если последний пробег старше{' '}
+          {STALE_TEXT}: машина могла стоять. Впишите запись со свежим пробегом. Точка или запятая перед тремя цифрами
+          ориентира — разделитель тысяч, как в пробеге записи.
         </p>
         <p>
           «Сделано» — откроется запись «{KIND_LABELS.repair}» с текстом плана: впишите сумму и сохраните, и план уйдёт в

@@ -1,7 +1,7 @@
 /**
  * Показания одометра (Р-32): порядок, какие не сходятся с соседними, отрезок
  * периода и пробег по нему (Р-35). Правило одно на всех: его берут строка заправки и «Итоги»
- * (`stats.ts`), планы (`plans.ts`) и срез итогов (`summary/slice.ts`).
+ * (`stats.ts`), темп езды (`pace.ts`), а через него планы, и срез итогов (`summary/slice.ts`).
  *
  * Показание — запись любого вида с пробегом и нормальной датой. Порядок —
  * по дате, в один день — по километрам, при равных — по внесению (id — ULID).
@@ -120,9 +120,17 @@ export function odometersOf(entries: readonly Entry[]): Map<string, Odometer> {
   return new Map([...readings].map(([carId, own]) => [carId, check(own.sort(byReading))]))
 }
 
-/** Последнее взятое показание машины. Нет — null. */
-export function lastTaken(carId: string, entries: readonly Entry[]): Reading | null {
-  return odometersOf(entries.filter((entry) => entry.carId === carId)).get(carId)?.taken.at(-1) ?? null
+/**
+ * Взятые показания с последнего нового отсчёта одометра (заменили щиток):
+ * километры до него и после — разные. Щиток не меняли — все.
+ */
+export function sinceReset(taken: readonly Reading[]): Reading[] {
+  let start = 0
+  taken.forEach((reading, i) => {
+    const before = taken[i - 1]
+    if (before && !fits(before, reading)) start = i
+  })
+  return taken.slice(start)
 }
 
 /** Вписанное в форму показание не сходится с соседними. */
