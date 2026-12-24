@@ -5,6 +5,7 @@ import { KIND_FIELDS } from '../modules/log/entries.ts'
 import { currentPeriod, type LogFilter } from '../modules/log/filter.ts'
 import { mileagesOf } from '../modules/log/pace.ts'
 import { cheapStations,fuelNotes, perKm, periodStats } from '../modules/log/stats.ts'
+import { MIN_MONTHS, pricedMonths, yearStats } from '../modules/log/year.ts'
 import { kindOf } from '../modules/parking/kinds.ts'
 import { parkingsByCity, visitsOf } from '../modules/parking/parkings.ts'
 import { parkingStats, percent } from '../modules/parking/stats.ts'
@@ -375,6 +376,24 @@ describe.each(DAYS)('демо от %s', (day) => {
     const stats = periodStats(entries, filter(null, 'year'))
     expect(stats.kinds.map((each) => each.kind)).toEqual(expect.arrayContaining(['fuel', 'wash', 'repair', 'fine']))
     expect(stats.cars.some((car) => car.withOdometer < car.records)).toBe(true)
+  })
+})
+
+describe('итог года (Р-37)', () => {
+  // Прогон (`smoke.mjs`) смотрит у каждодневной этот год, а до `YEAR_FROM` дня — прошлый.
+  const YEAR_FROM = 150
+
+  it('в любой день входа у каждодневной есть график, подорожание литра, выгода АЗС и крупные траты', () => {
+    for (let n = 0; n < 366; n += 1) {
+      const day = addDays('2026-01-01', n)
+      const { cars, entries } = demoData(day)
+      const year = Number(day.slice(0, 4)) - (dayOfYear(day) < YEAR_FROM ? 1 : 0)
+      const stats = yearStats(entries, cars[0]?.id ?? null, year, day)
+      expect(pricedMonths(stats.months ?? []), day).toBeGreaterThanOrEqual(MIN_MONTHS)
+      expect(stats.liters.changes[0]?.extra ?? 0, day).toBeGreaterThan(0)
+      expect(stats.saving, day).not.toBeNull()
+      expect(stats.dearest.length, day).toBeGreaterThan(0)
+    }
   })
 })
 

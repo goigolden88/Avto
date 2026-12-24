@@ -39,10 +39,11 @@ import {
   perKmText,
   periodStats,
 } from '../modules/log/stats.ts'
-import { formatDateLoose, today } from '../shared/core/dates.ts'
+import { formatDateLoose, today, type MonthStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { EntryForm } from './EntryForm.tsx'
 import type { LogData } from './useLog.ts'
+import { YearTotals } from './YearTotals.tsx'
 
 /** Что открыто: журнал или форма — новой записи (`base` нет) или правки. */
 type Editing = { draft: EntryDraft; base?: Entry } | null
@@ -68,6 +69,12 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
 
   function open(next: Editing) {
     setEditing(next)
+    window.scrollTo(0, 0)
+  }
+
+  /** Месяц года — тем же отбором; наверх, чтобы видеть, какой открылся. */
+  function openMonth(month: MonthStr) {
+    setFilter({ ...filter, period: { kind: 'month', month } })
     window.scrollTo(0, 0)
   }
 
@@ -134,7 +141,7 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
             <p className="muted journal__count">{shownText(shown.length, total)}</p>
           </section>
 
-          <Totals entries={entries} filter={filter} names={names} currency={currency} />
+          <Totals entries={entries} filter={filter} names={names} currency={currency} onMonth={openMonth} />
 
           <section className="block">
             {shown.length === 0 ? (
@@ -189,7 +196,8 @@ export function Journal({ data, mainId }: { data: LogData; mainId: string | null
  * «Итоги» (Р-23): цена километра с основанием и средний расход — по машине
  * на строку, траты по видам — общие; всё по машине и периоду из отбора,
  * вид записи не действует. Цена километра — по отрезку между показаниями
- * одометра (Р-35), рядом его даты. АЗС подешевле — за полгода по всем машинам.
+ * одометра (Р-35), рядом его даты. При отборе «Год» — ещё «Год по месяцам»
+ * (Р-37). АЗС подешевле — за полгода по всем машинам.
  * Свёрнутый блок показывает у заголовка сумму за период.
  */
 function Totals({
@@ -197,11 +205,14 @@ function Totals({
   filter,
   names,
   currency,
+  onMonth,
 }: {
   entries: readonly Entry[]
   filter: LogFilter
   names: ReadonlyMap<string, string>
   currency: string
+  /** Открыть месяц в отборе — тап по столбцу года. */
+  onMonth: (month: MonthStr) => void
 }) {
   const stats = periodStats(entries, filter)
   const stations = cheapStations(entries, today())
@@ -253,6 +264,17 @@ function Totals({
               </tr>
             </tbody>
           </table>
+
+          {filter.period.kind === 'year' && (
+            <YearTotals
+              entries={entries}
+              carId={filter.carId}
+              year={filter.period.year}
+              names={names}
+              currency={currency}
+              onMonth={onMonth}
+            />
+          )}
         </>
       )}
 
