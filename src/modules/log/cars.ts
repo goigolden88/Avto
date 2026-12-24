@@ -13,6 +13,9 @@ import { numberInput, parseNumber } from './numbers.ts'
 /** Вместо названия, когда записи есть, а её машины нет: приехала синхронизацией раньше. */
 export const MISSING_CAR = 'машина не найдена'
 
+/** Подпись машины без имени в срезе: имя обязательно, но испорченная запись бывает. */
+export const NO_NAME = 'Машина без имени'
+
 /** Поля формы машины — строками, как в полях ввода. */
 export type CarDraft = { name: string; plate: string; fuel: string; tank: string }
 

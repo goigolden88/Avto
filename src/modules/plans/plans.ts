@@ -376,10 +376,11 @@ export const CHECK_TITLE = 'Проверьте одометр'
 export const PASSED_TEXT = 'по расчёту уже проехали'
 
 /**
- * Планы для строк «Главной» под «пора»: ни срок, ни пробег по журналу ещё не
- * пришли. Те, у которых «пора», — в своей строке; машины в архиве — ни в одной.
+ * Планы для строк «Главной» под «пора» и для среза (`summary/ahead.ts`): ни
+ * срок, ни пробег по журналу ещё не пришли. Те, у которых «пора», — в своей
+ * строке; машины в архиве — ни в одной.
  */
-function plansLater(plans: readonly Plan[], cars: readonly Car[], day: DateStr, mileages: Mileages): Plan[] {
+export function plansLater(plans: readonly Plan[], cars: readonly Car[], day: DateStr, mileages: Mileages): Plan[] {
   const archived = new Set(cars.filter((car) => car.archived).map((car) => car.id))
   return plans.filter((plan) => !plan.deleted && !archived.has(plan.carId) && planState(plan, day, mileages) === 'later')
 }
@@ -416,7 +417,7 @@ export function checkLineText(plans: readonly Plan[]): string {
  * Ближайший день плана, который ещё не наступил. Ориентир по расчёту уже
  * проехали — остаётся срок: прошедший расчёт его не закрывает (Р-42).
  */
-function aheadWhen(plan: Plan, day: DateStr, mileages: Mileages): When | null {
+export function aheadWhen(plan: Plan, day: DateStr, mileages: Mileages): When | null {
   const mileage = passedOn(plan, day, mileages) === null ? mileages.get(plan.carId) : undefined
   return whenOf(plan, mileage)
 }

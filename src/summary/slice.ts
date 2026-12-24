@@ -6,12 +6,14 @@
  * видам, число штрафов и ремонтов, пробег и цена километра. Пробег и цена
  * километра — той же функцией, что «Итоги» (Р-23, Р-35, `kmCostOf`): по
  * отрезку между показаниями одометра, а не по дням отрезка ядра. «Требует
- * внимания» — неоплаченные штрафы по всем машинам одним пунктом.
+ * внимания» — неоплаченные штрафы по всем машинам одним пунктом. Планы
+ * вперёд — `ahead.ts` (Р-44).
  *
- * Читает только синхронизируемое: машины, журнал и общие настройки (валюта).
- * `settings` устройства — главная машина — сюда не попадает (Я-16 «FamilyCore»).
- * Госномера, нарушения, «что делали», сервиса, АЗС, заметок, расхода,
- * маршрутов и парковок в срезе нет никогда.
+ * Читает только синхронизируемое: машины, журнал, планы и общие настройки
+ * (валюта). `settings` устройства — главная машина — сюда не попадает (Я-16
+ * «FamilyCore»). Госномера, нарушения, «что делали», сервиса, АЗС, заметок —
+ * записей и планов, — ориентира плана по пробегу, расхода, маршрутов и
+ * парковок в срезе нет никогда.
  *
  * Ключи и подписи — `docs/02-Архитектура.md`, «Срез итогов».
  *
@@ -19,6 +21,7 @@
  */
 
 import type { Car, Entry, EntryKind, StoreRecord } from '../app/model.ts'
+import { NO_NAME } from '../modules/log/cars.ts'
 import { KINDS, KIND_LABELS } from '../modules/log/entries.ts'
 import { round2 } from '../modules/log/numbers.ts'
 import { odometersOf, type Odometer } from '../modules/log/odometer.ts'
@@ -35,9 +38,10 @@ import {
   type SummaryPeriod,
   type Value,
 } from '../shared/core/summary.ts'
+import { plansForLine } from './ahead.ts'
 
-/** Что срез читает из данных: машины, журнал и общие настройки. */
-export type SliceData = Pick<{ readonly [S in keyof StoreRecord]: readonly StoreRecord[S][] }, 'cars' | 'entries' | 'prefs'>
+/** Что срез читает из данных: машины, журнал, планы и общие настройки. */
+export type SliceData = Pick<{ readonly [S in keyof StoreRecord]: readonly StoreRecord[S][] }, 'cars' | 'entries' | 'plans' | 'prefs'>
 
 // ─── Валюта ────────────────────────────────────────────────────────────────
 
@@ -99,9 +103,6 @@ export function odometerBasis({ span, withOdometer, records }: KmCost, day: Date
 }
 
 // ─── Отрезок ───────────────────────────────────────────────────────────────
-
-/** Подпись машины без имени: имя обязательно, но испорченная запись бывает. */
-const NO_NAME = 'Машина без имени'
 
 /** Строки одной машины за отрезок. `own` — её записи в отрезке, `cost` — из чего её цена километра. */
 function carMetrics(car: Car, own: readonly Entry[], cost: KmCost, day: DateStr, money: Money): Metric[] {
@@ -208,5 +209,6 @@ export function summary(data: SliceData, day: DateStr): SummaryBody {
   return {
     periods: summaryPeriods(day).map((period) => periodSummary(period, cars, entries, odometers, day, money)),
     attention: attentionOf(entries, day),
+    ahead: plansForLine({ cars, entries, plans: data.plans }, day),
   }
 }

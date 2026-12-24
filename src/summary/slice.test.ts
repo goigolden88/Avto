@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { config } from '../app/config.ts'
-import type { Car, Entry, Prefs } from '../app/model.ts'
+import type { Car, Entry, Plan, Prefs } from '../app/model.ts'
 import { ALL } from '../modules/log/filter.ts'
 import { periodStats, perKm } from '../modules/log/stats.ts'
 import { demoData } from '../screens/demo.ts'
-import type { DateStr } from '../shared/core/dates.ts'
+import { addDays, type DateStr } from '../shared/core/dates.ts'
 import { buildSummary, checkSummary, UNKNOWN, type Metric, type SummaryBody } from '../shared/core/summary.ts'
 import { CURRENCY_CODES, currencyCode, NO_CURRENCY, summary, type SliceData } from './slice.ts'
 
@@ -54,7 +54,16 @@ const ENTRIES: Entry[] = [
   entry('E11', 'C2', { date: 'вчера', kind: 'fine', amount: 300, paid: false }),
 ]
 
-const DATA: SliceData = { cars: CARS, entries: ENTRIES, prefs: prefs('₽') }
+const PLANS: Plan[] = [
+  { id: 'P1', updatedAt: at, carId: 'C1', what: 'Замена масла', date: '2026-11-12', odometer: 98700, note: 'скидка у Петровича' },
+  { id: 'P2', updatedAt: at, carId: 'C2', what: 'Продлить страховку', date: '2026-10-30' },
+  // Просрочен, в архиве, удалённой машины — не впереди.
+  { id: 'P3', updatedAt: at, carId: 'C1', what: 'Просроченный', date: '2026-10-01' },
+  { id: 'P4', updatedAt: at, carId: 'C3', what: 'Архивный', date: '2026-11-01' },
+  { id: 'P5', updatedAt: at, carId: 'C4', what: 'Чужой', date: '2026-11-01' },
+]
+
+const DATA: SliceData = { cars: CARS, entries: ENTRIES, plans: PLANS, prefs: prefs('₽') }
 
 /** Строки отрезка; «не известно» целиком — ошибка теста. */
 function metricsOf(body: SummaryBody, index: number): Metric[] {
@@ -262,10 +271,29 @@ describe('требует внимания', () => {
   })
 })
 
+describe('планы вперёд (Р-44)', () => {
+  // Через проверку ядра: кривой план оно выбрасывает молча, поэтому сверяются сами планы.
+  const aheadOf = (data: SliceData) => checkSummary(buildSummary(summary(data, DAY), data, DAY)).ahead
+
+  it('планы живых машин со сроком впереди, ближние первыми', () => {
+    expect(aheadOf(DATA)).toEqual({
+      items: [
+        { key: 'plan.P2', name: 'Продлить страховку · Нива', when: '2026-10-30', link: '/plans' },
+        { key: 'plan.P1', name: 'Замена масла · Солярис', when: '2026-11-12', link: '/plans' },
+      ],
+      rest: 0,
+    })
+  })
+
+  it('планов нет — раздел есть, список пуст', () => {
+    expect(aheadOf({ ...DATA, plans: [] })).toEqual({ items: [], rest: 0 })
+  })
+})
+
 describe('чего в срезе нет никогда', () => {
-  it('госномера, нарушения, «что делали», сервиса, АЗС, заметок, расхода', () => {
+  it('госномера, нарушения, «что делали», сервиса, АЗС, заметок, расхода, ориентира плана', () => {
     const text = JSON.stringify(summary(DATA, DAY))
-    for (const secret of ['А123ВС77', 'под знаком', 'колодки', 'СТО', 'Лукойл', 'пробег не записал', 'consumption', '7.8']) {
+    for (const secret of ['А123ВС77', 'под знаком', 'колодки', 'СТО', 'Лукойл', 'пробег не записал', 'consumption', '7.8', 'Петрович', '98700']) {
       expect(text).not.toContain(secret)
     }
   })
@@ -294,6 +322,9 @@ describe('форма — по проверке ядра', () => {
     expect(result.periods).toHaveLength(4)
     // В демо — неоплаченный штраф.
     expect(result.attention.map((item) => item.key)).toEqual(['fines.unpaid'])
+    // Страховка — через месяц, днём; машин в демо две — с именем.
+    const insurance = result.ahead?.items.find((item) => item.name.startsWith('продлить ОСАГО · '))
+    expect(insurance?.when).toBe(addDays(day, 30))
     // Идущий месяц демо не пуст: заправка в день входа.
     const month = result.periods[3]?.metrics
     expect(Array.isArray(month) && month.some((metric) => metric.key.endsWith('.spend'))).toBe(true)
