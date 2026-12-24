@@ -37,12 +37,12 @@ export function nameKey(name: string | undefined): string {
 }
 
 /** По времени: по дате, в один день — по внесению (id — ULID). Обратно `sortEntries`. */
-function byTime(a: Entry, b: Entry): number {
+export function byTime(a: Entry, b: Entry): number {
   if (a.date !== b.date) return a.date < b.date ? -1 : 1
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
-function isNumber(value: number | undefined): value is number {
+export function isNumber(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
@@ -109,12 +109,17 @@ export function fuelNotes(
   return notes
 }
 
-/** `цена +2,1 %`, `цена −0,5 %`, `цена без изменений`. Меньше десятой — сотыми, чтобы не вышло «+0 %». */
+/** `цена +2,1 %`, `цена −0,5 %`, `цена без изменений`. */
 export function priceChangeText(change: number): string {
-  if (change === 0) return 'цена без изменений'
+  return `цена ${changeText(change)}`
+}
+
+/** `+2,1 %`, `−0,5 %`, `без изменений`. Меньше десятой — сотыми, чтобы не вышло «+0 %». */
+export function changeText(change: number): string {
+  if (change === 0) return 'без изменений'
   const digits = Math.abs(change) < 0.1 ? 2 : 1
   // Неразрывный пробел: число не отрывается от «%» на узком экране.
-  return `цена ${change > 0 ? '+' : '−'}${formatNumber(Math.abs(change), digits)} %`
+  return `${change > 0 ? '+' : '−'}${formatNumber(Math.abs(change), digits)} %`
 }
 
 /** Строка под заправкой: `+600 км с прошлой · цена +2,1 %`. Нечего сказать — пусто. */

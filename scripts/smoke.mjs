@@ -796,6 +796,7 @@ async function scenario() {
   )
   check('«Что нового» — строка о «Без траты»', has(news, 'Планы: «Сделано» теперь можно и без суммы'), line(news, 'без суммы'))
   check('«Что нового» — строка о «Что впереди»', has(news, 'На «Главной» — «Что впереди»'), line(news, 'Что впереди'))
+  check('«Что нового» — строка об итоге года', has(news, 'в «Итогах» появится «Год по месяцам»'), line(news, 'Итог года'))
   check('«Что нового» — строка о копии данных',has(news, 'Копия данных — «Настройки» → «Копия данных»'), line(news, 'Копия данных —'))
 
   // ─ Валюта: «€» кнопкой подсказки, переживает перезагрузку.
@@ -3124,8 +3125,49 @@ async function demoScenario() {
   const bases = [...totals.matchAll(/по (\d+) запис\S* из (\d+)/g)].map((match) => [Number(match[1]), Number(match[2])])
   check('год: у машины основание «по N из M» с N меньше M', bases.some(([n, m]) => n < m), JSON.stringify(bases))
 
+  // ─ Итог года (Р-37). У всех машин графика нет, у одной — столбцы; тап по столбцу
+  // открывает месяц с той же ценой. В первые месяцы года смотрим прошлый: в нём
+  // демо длиннее. Та же граница — в `demo.test.ts`, там проверен каждый день входа.
+  /** Сам блок, а не слова на экране: «Год по месяцам» назван и в «Что нового» на «Главной». */
+  const yearBlock = () => run(`[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Год по месяцам')`)
+  check('год, все машины: вместо графика — «Выберите машину»', has(totals, 'Выберите машину — покажу километр по месяцам'), flat(line(totals, 'Выберите')))
+  await act(`choose(field('filter-car'), optionByText('filter-car', 'Солярис'))`)
+  await sleep(300)
+  await act(`if (document.querySelector('.period__title').textContent.trim() !== String(new Date().getFullYear())) document.querySelector('[aria-label="Вперёд"]').click()`)
+  await sleep(300)
+  const short = await run(`(() => { const d = new Date(); return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(d.getFullYear(), 0, 1)) / 86400000) + 1 < 150 })()`)
+  if (short) await act(`document.querySelector('[aria-label="Назад"]')?.click()`)
+  await waitFor(`document.querySelectorAll('.chart a.chart__col .chart__bar').length >= 3`, 'столбцы года')
+  totals = await plain()
+  check('год: «Год по месяцам» со столбцами цены километра', (await yearBlock()) && !has(totals, 'Выберите машину'), flat(line(totals, 'Год по')))
+  check(
+    'год: литр подорожал — цены, проценты, месяцы и во что обошлось',
+    /95: \d+,\d\d → \d+,\d\d ₽\/л, \+[\d,]+ % с \S+ по \S+/.test(totals) && /подорожание обошлось в [\d ,]+ ₽/.test(totals),
+    flat(line(totals, '₽/л,')),
+  )
+  check('год: сколько сберегла бы самая дешёвая АЗС', /было бы на [\d ,]+ ₽ меньше, по \d+ заправк\S+ из \d+/.test(totals), flat(line(totals, 'было бы')))
+  const column = await run(`(() => {
+    const link = [...document.querySelectorAll('.chart a.chart__col')].at(-1)
+    const title = link?.querySelector('title')?.textContent ?? ''
+    link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    return title
+  })()`)
+  await sleep(400)
+  const [, openedMonth, monthPrice] = /^(.+?): всё (.+?₽\/км),/.exec((column ?? '').replace(/[  ]/g, ' ')) ?? []
+  totals = await plain()
+  const shownMonth = await run(`document.querySelector('.period__title')?.textContent.trim() ?? ''`)
+  check(
+    'тап по столбцу — открылся этот месяц, цена километра та же',
+    Boolean(monthPrice) && shownMonth === openedMonth && has(totals, `· всё ${monthPrice}`),
+    `${column}; ${shownMonth}; ${flat(line(totals, '· всё'))}`,
+  )
+  check('за месяц «Года по месяцам» нет', !(await yearBlock()) && (await run(`document.querySelector('.chart') === null`)) === true)
+  await act(`choose(field('filter-car'), '')`)
+  await sleep(300)
+
   // ─ Строки заправок и АЗС подешевле — за всё время.
   await tap('Всё', 400)
+  check('за «Всё» «Года по месяцам» нет', !(await yearBlock()))
   const journal = (await rows()).replace(/[  ]/g, ' ')
   check(
     'в строках заправок — «+N км с прошлой», цена растёт, бывает без изменений',

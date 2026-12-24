@@ -63,6 +63,9 @@ const SCREENS = [
   { name: 'home', path: '/', title: 'Авто' },
   // «Месяц» в отборе: стрелки, итоги за месяц, цена километра.
   { name: 'month', path: '/', title: 'Авто', prepare: () => press('Месяц') },
+  // «Год» одной машины: график по месяцам, литр, АЗС, самое дорогое, прошлый год.
+  { name: 'year', path: '/', title: 'Авто', prepare: () => openYear('Солярис') },
+  { name: 'allyear', path: '/', title: 'Авто', prepare: () => openYear('Все машины') },
   { name: 'fuel', path: '/', title: 'Авто', prepare: () => press('Добавить запись') },
   { name: 'fine', path: '/', title: 'Авто', prepare: openFine },
   { name: 'routes', path: '/routes', title: 'Маршруты' },
@@ -84,6 +87,7 @@ const SCREENS = [
   { name: 'longplan', path: '/plans', title: 'Планы', prepare: addLongPlan, last: true },
   { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true },
   { name: 'longsum', path: '/', title: 'Авто', prepare: addLongSum, last: true },
+  { name: 'longyear', path: '/', title: 'Авто', prepare: openLongYear, last: true },
 ]
 
 /**
@@ -370,6 +374,24 @@ async function addLongSum() {
   await fill('amount', '1234567,89')
   await press('Сохранить')
   await waitFor(`document.querySelector('#root').innerText.includes(${JSON.stringify(LONG_WORD)})`, 'запись с длинным словом')
+}
+
+/** Отбор «Год» у машины; у одной машины на экране есть график. */
+async function openYear(car) {
+  await run(`(() => {
+    const select = document.querySelector('[name="filter-car"]');
+    const option = [...select.options].find((each) => each.textContent.trim() === ${JSON.stringify(car)});
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  await press('Год')
+  if (car !== 'Все машины') await waitFor(`document.querySelector('.chart a.chart__col')`, 'столбцы года')
+}
+
+/** Год с длинным словом и суммой от миллиона в «Самом дорогом». */
+async function openLongYear() {
+  await addLongSum()
+  await openYear('Солярис')
 }
 
 /** Раскрывает все блоки: внутри раскрытого бывают свои, поэтому в несколько проходов. */
