@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Parking, ParkingVisit } from '../app/model.ts'
@@ -45,7 +45,9 @@ import { pointNames } from '../modules/routes/routes.ts'
 import { formatDateLoose, nowIso, plural, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs, leaveQuietly } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useParkings, type ParkingsData } from './useParkings.ts'
 import { useYearAsk } from './useYearAsk.tsx'
 
@@ -77,6 +79,10 @@ export function Parkings() {
   const [params, setParams] = useSearchParams()
   const [mode, setMode] = useState<Mode>(null)
 
+  // Ушли на другой адрес этого же экрана — форма, открытая на прежнем, закрывается (Р-47).
+  const address = params.toString()
+  useEffect(() => setMode(null), [address])
+
   function open(next: Mode) {
     setMode(next)
     window.scrollTo(0, 0)
@@ -97,7 +103,8 @@ export function Parkings() {
           onDone={() => setMode(null)}
           onDeleted={() => {
             setMode(null)
-            setParams({})
+            // Правка удалённого места ещё числится несохранённой — спрашивать о ней незачем.
+            leaveQuietly(() => setParams({}))
           }}
         />
       )
@@ -401,6 +408,8 @@ function ParkingForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
+  const [start] = useState(mode.draft)
+  useUnsaved(differs(start, mode.draft))
   const base = mode.id === null ? undefined : data.parkings.find((parking) => parking.id === mode.id)
   const result = buildParking(mode.draft, base, newId, nowIso())
   const count = base ? visitsOf(base.id, data.visits).length : 0
@@ -553,7 +562,8 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
-  const kind = kindOf(data.parkings.find((parking) => parking.id === draft.parkingId))
+  useUnsaved(differs(initial, draft))
+  const kind =kindOf(data.parkings.find((parking) => parking.id === draft.parkingId))
   const texts = KIND_TEXTS[kind]
   const result = buildVisit(draft, base, newId, nowIso(), kind)
   const year = useYearAsk(result.ok ? [{ value: draft.date, was: base?.date, use: 'past' }] : [])

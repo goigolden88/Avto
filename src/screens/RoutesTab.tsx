@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Car, Route, Trip } from '../app/model.ts'
@@ -47,7 +47,9 @@ import {
 import { formatDateLoose, nowIso, plural, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { useNow, useRoutes, useTimer, type RoutesData } from './useRoutes.ts'
 import { useYearAsk } from './useYearAsk.tsx'
@@ -79,6 +81,10 @@ export function RoutesTab() {
   const timer = useTimer()
   const [params, setParams] = useSearchParams()
   const [mode, setMode] = useState<Mode>(null)
+
+  // Ушли на другой адрес этого же экрана — форма, открытая на прежнем, закрывается (Р-47).
+  const address = params.toString()
+  useEffect(() => setMode(null), [address])
 
   function open(next: Mode) {
     setMode(next)
@@ -610,6 +616,8 @@ function PointForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
+  const [start] = useState(mode.draft)
+  useUnsaved(differs(start, mode.draft))
   const base = mode.id === null ? undefined : data.points.find((point) => point.id === mode.id)
   const result = buildPoint(mode.draft, base, newId, nowIso())
   const block = base ? pointDeleteBlock(base.id, data.routes, data.parkings) : null
@@ -722,6 +730,8 @@ function RouteForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
+  const [start] = useState(mode.draft)
+  useUnsaved(differs(start, mode.draft))
   const base = mode.id === null ? undefined : data.routes.find((route) => route.id === mode.id)
   const result = buildRoute(mode.draft, base, newId, nowIso())
   const points = sortPoints(data.points)
@@ -857,6 +867,7 @@ function TripForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
+  useUnsaved(differs(initial, draft))
   const result = buildTrip(draft, base, newId, nowIso())
   const year = useYearAsk(result.ok ? [{ value: draft.date, was: base?.date, use: 'past' }] : [])
   const names = pointNames(data.points)

@@ -40,8 +40,10 @@ import {
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { EntryForm } from './EntryForm.tsx'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { usePlans } from './usePlans.ts'
@@ -242,7 +244,8 @@ function Overview({
 
 /**
  * «Без траты» (Р-34) — над формой записи: сделал сам или по гарантии, суммы
- * нет. План закрывается днём из поля, записи в журнале не появляется.
+ * нет. План закрывается днём из поля, записи в журнале не появляется. Запись
+ * под ним уже набрана — сначала вопрос (Р-47): она закроется заодно.
  */
 function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<unknown>; onDone: () => void }) {
   const [date, setDate] = useState(today)
@@ -250,10 +253,15 @@ function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<un
   const { busy, once } = useOnce()
   const year = useYearAsk(doneDayError(date, today()) ? [] : [{ value: date, use: 'past' }])
 
-  async function save() {
+  function save() {
     const wrong = doneDayError(date, today())
     setError(wrong)
     if (wrong || !year.passes()) return
+    // Другой формы, кроме записи, на экране нет: не набрана она — вопроса не будет.
+    askToLeave(() => void write())
+  }
+
+  async function write() {
     try {
       await once(async () => {
         await onSave(date)
@@ -269,7 +277,7 @@ function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<un
       className="form plans__free"
       onSubmit={(event) => {
         event.preventDefault()
-        void save()
+        save()
       }}
     >
       <label className="field">
@@ -351,7 +359,9 @@ function PlanForm({
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
   const { draft } = mode
-  const base = mode.id === null ? undefined : plans.find((plan) => plan.id === mode.id)
+  const [start] = useState(draft)
+  useUnsaved(differs(start, draft))
+  const base =mode.id === null ? undefined : plans.find((plan) => plan.id === mode.id)
   const result = buildPlan(draft, base, newId, nowIso())
   const year = useYearAsk(result.ok ? planDates(draft, base) : [])
 
@@ -478,7 +488,13 @@ function PlanForm({
             <p key={each}>{each}</p>
           ))}
           <div className="row row--wrap">
-            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void run(() => reopen(base.id))}>
+            {/* Возврат пишет план из базы: правка этой формы в него не попадёт — о ней вопрос. */}
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={busy}
+              onClick={() => askToLeave(() => void run(() => reopen(base.id)))}
+            >
               Вернуть в планы
             </button>
             <button type="button" className="btn" onClick={() => setAsking(null)}>

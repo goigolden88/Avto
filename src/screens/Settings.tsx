@@ -24,10 +24,12 @@ import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { ChangeList } from '../shared/screens/WhatsNew.tsx'
 import { BackupSettings } from './Backup.tsx'
@@ -170,6 +172,9 @@ function CurrencySettings() {
   }, [])
 
   const currency = records === null ? null : readCurrency(records)
+  // «Назад» телефона с поля не уводит: уведёт окно вопроса, валюта запишется, и переход
+  // пройдёт сам. Пустое поле не пишется — терять в нём нечего.
+  useUnsaved(currency !== null && draft.trim() !== '' && differs(currency, draft))
 
   async function save(input: string) {
     if (records === null) return
@@ -247,7 +252,8 @@ function CurrencySettings() {
  * проданной машины.
  *
  * Смена машины сбрасывает разобранное: сводка не должна обещать записи
- * одной машине, а записать другой.
+ * одной машине, а записать другой. Набрано ли там что-то, знает только экран
+ * ядра, поэтому спрашивает `askToLeave` — и о соседней форме тоже (Р-47).
  */
 function ImportSettings({ onChanged }: { onChanged: () => Promise<void> }) {
   const { data, error } = useLog()
@@ -277,7 +283,14 @@ function ImportSettings({ onChanged }: { onChanged: () => Promise<void> }) {
               </p>
               <label className="field">
                 <span>К какой машине отнести записи файла</span>
-                <select name="import-car" value={carId} onChange={(event) => setChosen(event.target.value)}>
+                <select
+                  name="import-car"
+                  value={carId}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    askToLeave(() => setChosen(next))
+                  }}
+                >
                   {cars.map((car) => (
                     <option key={car.id} value={car.id}>
                       {car.archived ? `${car.name} · в архиве` : car.name}

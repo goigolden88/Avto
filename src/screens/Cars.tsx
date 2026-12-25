@@ -19,7 +19,9 @@ import { formatNumber } from '../modules/log/numbers.ts'
 import { ulid } from '../shared/core/id.ts'
 import { nowIso, plural } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useLog, useMainCar } from './useLog.ts'
 
 /** Госномер, топливо и бак — строкой под названием. */
@@ -31,8 +33,13 @@ function carLine(car: Car): string {
   return parts.join(' · ')
 }
 
-/** Что открыто в блоке: форма машины (новой — `id` null) или подтверждение удаления. */
-type Mode = { kind: 'edit'; id: string | null; draft: CarDraft; errors: string[] } | { kind: 'delete'; id: string } | null
+/** Форма машины; новой — `id` null. `saved` — черновик, с которым её открыли: с ним сверяется набранное. */
+type Editing = { kind: 'edit'; id: string | null; saved: CarDraft; draft: CarDraft; errors: string[] }
+
+/** Что открыто в блоке: форма машины или подтверждение удаления. */
+type Mode = Editing | { kind: 'delete'; id: string } | null
+
+const editing = (id: string | null, saved: CarDraft): Editing => ({ kind: 'edit', id, saved, draft: saved, errors: [] })
 
 /**
  * «Настройки» → «Машины» (Р-04): завести, поправить, убрать в архив,
@@ -53,6 +60,14 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const top = useRef<HTMLDivElement>(null)
+
+  const unsaved = mode?.kind === 'edit' && differs(mode.saved, mode.draft)
+  useUnsaved(unsaved)
+  /**
+   * Сделать то, что закроет форму заодно, — спросив, если набрана она сама:
+   * `askToLeave` смотрит на весь экран, а чистой форме до соседних дела нет.
+   */
+  const closing = (go: () => void) => (unsaved ? askToLeave(go) : go())
 
   const loaded = data !== null
   useEffect(() => {
@@ -76,11 +91,11 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
     }
   }
 
-  function save(id: string | null, draft: CarDraft, newId: string) {
-    const base = id === null ? undefined : cars.find((car) => car.id === id)
-    const result = buildCar(draft, base, newId, nowIso())
+  function save(form: Editing, newId: string) {
+    const base = form.id === null ? undefined : cars.find((car) => car.id === form.id)
+    const result = buildCar(form.draft, base, newId, nowIso())
     if (!result.ok) {
-      setMode({ kind: 'edit', id, draft, errors: result.errors })
+      setMode({ ...form, errors: result.errors })
       return
     }
     void run(() => db.put('cars', result.car))
@@ -118,9 +133,9 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                       car={car}
                       onChange={(draft) => setMode({ ...mode, draft })}
                       busy={busy}
-                      onSave={(newId) => save(car.id, mode.draft, newId)}
+                      onSave={(newId) => save(mode, newId)}
                       onCancel={() => setMode(null)}
-                      onArchive={() => setArchived(car, !car.archived)}
+                      onArchive={() => closing(() => setArchived(car, !car.archived))}
                       onDelete={() => setMode({ kind: 'delete', id: car.id })}
                     />
                   </li>
@@ -165,7 +180,7 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                   <button
                     type="button"
                     className="car"
-                    onClick={() => setMode({ kind: 'edit', id: car.id, draft: carDraftOf(car), errors: [] })}
+                    onClick={() => closing(() => setMode(editing(car.id, carDraftOf(car))))}
                   >
                     <span className="car__name">
                       {car.name}
@@ -183,16 +198,12 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
               mode={mode}
               onChange={(draft) => setMode({ ...mode, draft })}
               busy={busy}
-              onSave={(newId) => save(null, mode.draft, newId)}
+              onSave={(newId) => save(mode, newId)}
               onCancel={() => setMode(null)}
             />
           ) : (
             <div className="row">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setMode({ kind: 'edit', id: null, draft: EMPTY_CAR, errors: [] })}
-              >
+              <button type="button" className="btn" onClick={() => closing(() => setMode(editing(null, EMPTY_CAR)))}>
                 Добавить машину
               </button>
             </div>
