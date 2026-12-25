@@ -14,7 +14,7 @@ import { CHANGES } from '../changes.ts'
 import { deletedRows } from '../deleted.ts'
 import { defaultCarId, sortCars } from '../modules/log/cars.ts'
 import { IMPORT_SPECS, planLogImport } from '../modules/log/import.ts'
-import { REMIND_EARLY_TEXT } from '../modules/plans/plans.ts'
+import { REMIND_EARLY_TEXT, STATE_LABELS } from '../modules/plans/plans.ts'
 import { CURRENCY_HINTS, CURRENCY_MAX, DEFAULT_CURRENCY, readCurrency, withCurrency } from '../modules/prefs/prefs.ts'
 import { ROUTES_PATH } from '../modules/routes/tab.ts'
 import { reminders } from '../notify.ts'
@@ -109,8 +109,8 @@ export function Settings({ routesHidden }: { routesHidden: boolean }) {
         <Fold id="settings:nearby" title="Рядом" folded>
           <NearbySetting />
           <p className="muted">
-            Показ — только на этом устройстве. Соседи видят от «Авто» один повод — «штрафы не оплачены» и сколько их, без
-            сумм и машин.
+            Показ — только на этом устройстве. Соседи видят от «Авто» один повод — «штрафы не оплачены», а нет таких —
+            «планы машин: {STATE_LABELS.due}» — и сколько их, без сумм, машин и названий.
           </p>
         </Fold>
       )}
@@ -254,18 +254,46 @@ function CurrencySettings() {
  * Смена машины сбрасывает разобранное: сводка не должна обещать записи
  * одной машине, а записать другой. Набрано ли там что-то, знает только экран
  * ядра, поэтому спрашивает `askToLeave` — и о соседней форме тоже (Р-47).
+ *
+ * Сама машина не меняется (Р-48): с какой блок впервые развернули, та и
+ * остаётся до ухода с экрана — главная сменилась, машину убрали в архив или
+ * приехала запись другой, а вставленное на месте. Помнится здесь, а не
+ * внутри блока: свёрнутое содержимое ядро убирает с экрана.
  */
 function ImportSettings({ onChanged }: { onChanged: () => Promise<void> }) {
-  const { data, error } = useLog()
-  const main = useMainCar()
-  const [chosen, setChosen] = useState<string | null>(null)
-
-  const cars = data ? sortCars(data.cars) : []
-  const fallback = data && main.known ? (defaultCarId(data.cars, data.entries, main.mainId) ?? cars[0]?.id ?? null) : null
-  const carId = chosen !== null && cars.some((car) => car.id === chosen) ? chosen : fallback
+  const [held, setHeld] = useState<string | null>(null)
 
   return (
     <Fold id="settings:import" title="Импорт записей" folded>
+      <ImportBlock held={held} onCar={setHeld} onChanged={onChanged} />
+    </Fold>
+  )
+}
+
+/** Содержимое блока: появляется, когда его развернули, — и первую машину называет тогда же. */
+function ImportBlock({
+  held,
+  onCar,
+  onChanged,
+}: {
+  held: string | null
+  onCar: (id: string) => void
+  onChanged: () => Promise<void>
+}) {
+  const { data, error } = useLog()
+  const main = useMainCar()
+
+  const cars = data ? sortCars(data.cars) : []
+  const fallback = data && main.known ? (defaultCarId(data.cars, data.entries, main.mainId) ?? cars[0]?.id ?? null) : null
+  // Машину удалили — снова по умолчанию.
+  const carId = held !== null && cars.some((car) => car.id === held) ? held : fallback
+
+  useEffect(() => {
+    if (carId !== null && carId !== held) onCar(carId)
+  }, [carId, held, onCar])
+
+  return (
+    <>
       {error && <p className="error">База не открылась: {error}</p>}
       {data && cars.length === 0 && (
         <p className="muted">Сначала заведите машину в «Машинах» выше: записи файла ложатся к ней.</p>
@@ -288,7 +316,7 @@ function ImportSettings({ onChanged }: { onChanged: () => Promise<void> }) {
                   value={carId}
                   onChange={(event) => {
                     const next = event.target.value
-                    askToLeave(() => setChosen(next))
+                    askToLeave(() => onCar(next))
                   }}
                 >
                   {cars.map((car) => (
@@ -303,7 +331,7 @@ function ImportSettings({ onChanged }: { onChanged: () => Promise<void> }) {
           onChanged={onChanged}
         />
       )}
-    </Fold>
+    </>
   )
 }
 

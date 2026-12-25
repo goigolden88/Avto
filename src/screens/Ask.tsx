@@ -2,7 +2,7 @@ import { db } from '../app/core.ts'
 import { today, type Period } from '../shared/core/dates.ts'
 import { AskAi } from '../shared/screens/AskAi.tsx'
 import { askMarkdown } from '../summary/ask-sections.ts'
-import { ASK_QUESTIONS, ASK_UNKNOWN, NOTES_AS_IS } from './ask.ts'
+import { ASK_QUESTIONS, ASK_UNKNOWN, NOTES_AS_IS, PLAN_NOTES } from './ask.ts'
 
 /** Слепок базы — на каждый выбор периода: запись, внесённая минуту назад, уже в тексте. */
 async function markdown(period: Period): Promise<string> {
@@ -19,8 +19,8 @@ export function Ask() {
     <>
       <AskAi questions={ASK_QUESTIONS} markdown={markdown} unknown={ASK_UNKNOWN} />
       <p className="muted block">
-        {NOTES_AS_IS}. Номер или адрес, вписанный в запись или план рукой, приложение не узнает. Поле «Госномер»,
-        маршруты, поездки и места в текст не входят.
+        {NOTES_AS_IS}. {PLAN_NOTES}. Номер или адрес, вписанный в запись или план рукой, приложение не узнает. Поле
+        «Госномер», маршруты, поездки и места в текст не входят.
       </p>
     </>
   )

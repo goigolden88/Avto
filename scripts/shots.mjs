@@ -134,11 +134,17 @@ const BROWSERS = [
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-/** Часы страницы — с полудня `TODAY` и дальше идут как обычно. */
-const PIN_CLOCK = `(() => {
+/** С какого часа `TODAY` начинаются часы каждой страницы. */
+const START_HOUR = 12
+
+/**
+ * Часы страницы — с часа `hour` дня `TODAY` и дальше идут как обычно. На каждой
+ * открытой странице — заново: между страницами время не идёт (`pinClock`).
+ */
+const clockFrom = (hour) => `(() => {
   const Real = Date;
   const [year, month, day] = ${JSON.stringify(TODAY)}.split('-').map(Number);
-  const shift = new Real(year, month - 1, day, 12).getTime() - Real.now();
+  const shift = new Real(year, month - 1, day, ${hour}).getTime() - Real.now();
   function Pinned(...args) {
     if (!new.target) return new Real(Real.now() + shift).toString();
     return args.length > 0 ? new Real(...args) : new Real(Real.now() + shift);
@@ -149,6 +155,17 @@ const PIN_CLOCK = `(() => {
   Pinned.UTC = Real.UTC;
   globalThis.Date = Pinned;
 })();`
+
+/**
+ * Набранное на прошлом экране сценарий бросает намеренно, а приложение просит
+ * браузер спросить «уйти со страницы?» (Р-47). Без нажатий человека Chrome не
+ * спрашивает, а пишет ошибку в консоль. Свой слушатель встаёт раньше
+ * приложения и вопрос гасит; на пустой странице он не нужен — уход с неё
+ * со слушателем зависал.
+ */
+const LEAVE_FREELY = `if (location.protocol.startsWith('http')) {
+  window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation());
+}`
 
 // ─── Браузер ───────────────────────────────────────────────────────────────
 
@@ -273,6 +290,14 @@ async function waitFor(expression, what, ms = 20_000) {
     await sleep(100)
   }
   throw new Error(`не дождались: ${what}`)
+}
+
+let clockScript
+
+/** С какого часа идут часы страниц, открытых после этого. */
+async function pinClock(hour) {
+  if (clockScript) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: clockScript })
+  clockScript = (await send('Page.addScriptToEvaluateOnNewDocument', { source: clockFrom(hour) })).identifier
 }
 
 // ─── Экран ─────────────────────────────────────────────────────────────────
@@ -572,16 +597,33 @@ async function openFold(title) {
   await settle()
 }
 
-/** Удаляет запись с длинным словом и машину с записями; второй вид экрана — уже удалены. */
+/**
+ * Удаляет запись с длинным словом и машину с записями; второй вид экрана — уже удалены.
+ *
+ * Каждое удаление — в свой час. Ядро собирает удалённое в одно действие по
+ * времени, а часы каждой страницы идут с полудня: удаления с двух страниц
+ * попадали в одну секунду — с записями, которые прежние экраны завели в эту
+ * же, — и строк выходило то одна, то три.
+ */
 async function openDeleted() {
   await openFold('Недавно удалённое')
   if (await run(`Boolean(document.querySelector('.deleted__row'))`)) return
+  try {
+    await deleteTwo()
+  } finally {
+    await pinClock(START_HOUR)
+  }
+}
+
+async function deleteTwo() {
+  await pinClock(START_HOUR + 1)
   await openPath('/')
   await addLongSum()
   await run(`[...document.querySelectorAll('.entry')].find((el) => el.textContent.includes(${JSON.stringify(LONG_WORD)})).click()`)
   await settle()
   await press('Удалить')
   await press('Удалить')
+  await pinClock(START_HOUR + 2)
   await openPath('/settings')
   await openFold('Машины')
   await run(`[...document.querySelectorAll('.car')].find((el) => el.textContent.includes('Нива')).click()`)
@@ -789,7 +831,8 @@ try {
   browser = startBrowser(profile)
   await connect(await pageSocket())
   for (const domain of ['Runtime', 'Page', 'Network', 'Log']) await send(`${domain}.enable`)
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: PIN_CLOCK })
+  await pinClock(START_HOUR)
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: LEAVE_FREELY })
   await setTheme('light')
 
   /** Проход по экранам: упавший не останавливает остальные. */

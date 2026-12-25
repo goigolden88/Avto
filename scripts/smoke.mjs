@@ -28,7 +28,7 @@
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
  * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
- * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90). Проверки прибавляются вместе с экранами.
+ * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -3255,6 +3255,97 @@ async function leaveScenario() {
 }
 
 /**
+ * Импорт держит машину, с которой открыт (#96, Р-48): вставлен ответ ИИ — смена
+ * главной и «В архив» машины импорта не трогают ни текст, ни машину; другая в
+ * списке — вопрос. Свои машины — «Волга», «Чайка» и «Победа»: удаляет их за собой.
+ */
+async function importCarScenario() {
+  const TEXT = 'ответ ИИ для «Волги»'
+  const tap = async (label, wait = 600) => {
+    await act(`byText('button', ${JSON.stringify(label)}).click()`)
+    await sleep(wait)
+  }
+  const pick = async (name) => {
+    await act(`[...document.querySelectorAll('.car')].find((el) => el.textContent.includes(${JSON.stringify(name)})).click()`)
+    await sleep(500)
+  }
+  const choose = async (name, label) => {
+    await act(`choose(field('${name}'), optionByText('${name}', ${JSON.stringify(label)}))`)
+    await sleep(600)
+  }
+  const option = (name) => run(`document.querySelector('[name="${name}"]')?.selectedOptions[0]?.textContent.trim() ?? null`)
+  const pasted = () => run(`document.querySelector('.import__text')?.value ?? null`)
+  const asked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
+  const seen = async () => `главная ${await option('main-car')}; импорт ${await option('import-car')}; ${await pasted()}`
+  /** Текст и машина импорта — те, с которыми блок открыли; вопроса не было. */
+  const kept = async (what, car) =>
+    check(what, (await asked()) === false && (await pasted()) === TEXT && (await option('import-car')) === car, await seen())
+  const settings = async () => {
+    await go('/')
+    await waitFor(HOME_READY, 'журнал перед импортом')
+    await go('/settings')
+    await waitFor(`document.querySelector('.fold__btn') !== null`, 'настройки для импорта')
+    await unfold('Машины')
+  }
+
+  await settings()
+  // Блок помнится раскрытым с прошлого сценария: свернуть и зайти заново — первый показ нужен уже после выбора главной.
+  await act(`[...document.querySelectorAll('.fold__btn[aria-expanded="true"]')].find((el) => el.textContent.trim() === 'Импорт записей')?.click()`)
+  await sleep(400)
+  await settings()
+  for (const name of ['Волга', 'Чайка', 'Победа']) {
+    await tap('Добавить машину')
+    await act(`set(field('car-name'), ${JSON.stringify(name)})`)
+    await sleep(200)
+    await act(`field('car-name').closest('form').querySelector('[type="submit"]').click()`)
+    await sleep(900)
+  }
+  await choose('main-car', 'Волга')
+  await unfold('Импорт записей')
+  await waitFor(`document.querySelector('[name="import-car"]') !== null`, 'машина импорта')
+  check('импорт открыт — машина главная', (await option('import-car')) === 'Волга', await seen())
+
+  await act(`set(document.querySelector('.import__text'), ${JSON.stringify(TEXT)})`)
+  await sleep(200)
+  await choose('main-car', 'Чайка')
+  check('главная сменилась', (await option('main-car')) === 'Чайка', await seen())
+  await kept('вставлен ответ, сменили главную — текст и машина импорта прежние', 'Волга')
+
+  await pick('Волга')
+  await tap('В архив', 900)
+  await kept('машину импорта убрали в архив — текст и машина прежние', 'Волга · в архиве')
+
+  await choose('import-car', 'Победа')
+  const question = await asked()
+  await tap('Остаться')
+  check('другая машина в списке импорта — вопрос', question === true, `вопрос ${question ? 'есть' : 'не задан'}`)
+  await kept('«Остаться» — текст и машина импорта прежние', 'Волга · в архиве')
+  await choose('import-car', 'Победа')
+  await tap('Уйти без сохранения', 900)
+  check('«Уйти без сохранения» — выбранная машина, поле пустое', (await option('import-car')) === 'Победа' && (await pasted()) === '', await seen())
+  await choose('main-car', 'Нива')
+  check('выбранная в импорте тоже не идёт за главной', (await option('import-car')) === 'Победа', await seen())
+
+  await pick('Победа')
+  await tap('Удалить', 400)
+  await act(`document.querySelector('.confirm .btn--danger').click()`)
+  await sleep(900)
+  check('машину импорта удалили — подставлена по умолчанию, главная', (await option('import-car')) === 'Нива', await seen())
+
+  await choose('main-car', 'Чайка')
+  await settings()
+  await waitFor(`document.querySelector('[name="import-car"]') !== null`, 'машина импорта после ухода с экрана')
+  check('ушли с экрана и вернулись — снова главная', (await option('import-car')) === 'Чайка', await seen())
+
+  for (const name of ['Волга', 'Чайка']) {
+    await pick(name)
+    await tap('Удалить', 400)
+    await act(`document.querySelector('.confirm .btn--danger').click()`)
+    await sleep(900)
+  }
+}
+
+/**
  * Машины и журнал (Авто-3, задача 2): завести машину, заправка двумя числами
  * с третьим посчитанным, правка, удаление с подтверждением, отбор по виду и
  * периоду, главная машина, архив и удаление машины. Валюта к этому моменту —
@@ -3752,6 +3843,7 @@ async function askScenario() {
   const labels = await run(`[...document.querySelectorAll('[aria-label="Вопрос"] [role="radio"]')].map((el) => el.textContent.trim()).join(', ')`)
   check('вопросы — три готовых и свой', labels === 'На чём экономить, Что скоро по машине, Что изменилось, Свой вопрос', labels)
   check('на экране сказано: заметки уходят как есть', has(opened, 'Заметки уходят как есть — проверьте в «Показать текст»'), line(opened, 'Заметки'))
+  check('на экране сказано, когда уходит заметка плана', has(opened, 'Заметка плана не входит, пока план не сделан: «Сделано» с записью переносит её в примечание'), line(opened, 'Заметка плана'))
   // Период ставится под вопрос (Р-43), пока его не выбрали рукой.
   const spans = []
   for (const label of ['На чём экономить', 'Что изменилось', 'Что скоро по машине']) {
@@ -3870,7 +3962,7 @@ async function nearbyScenario() {
   const setting = await screen()
   check(
     '«Настройки» → «Рядом»: галочка стоит, сказано, что видят соседи',
-    (await act(`return ${SWITCH}?.checked`)) === true && has(setting, 'один повод — «штрафы не оплачены»') && has(setting, 'только на этом устройстве'),
+    (await act(`return ${SWITCH}?.checked`)) === true && has(setting, 'один повод — «штрафы не оплачены», а нет таких — «планы машин: пора»') && has(setting, 'только на этом устройстве'),
     line(setting, 'Соседи видят'),
   )
   await act(`${SWITCH}?.click()`)
@@ -4402,7 +4494,7 @@ const PARTS = {
   plans: [seedJournal, plansScenario],
   launch: [seedJournal, launchScenario, importScenario],
   // Копии нужны записи во всех хранилищах — их заводит двойной тап.
-  taps: [seedJournal, doubleTapScenario, farYearScenario, leaveScenario, backupScenario],
+  taps: [seedJournal, doubleTapScenario, farYearScenario, leaveScenario, importCarScenario, backupScenario],
 }
 
 // Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который
