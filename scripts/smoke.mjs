@@ -4234,7 +4234,10 @@ async function syncScenario() {
   await act(`document.querySelector('.check input')?.click()`)
   await sleep(500)
   await act(`
-    set(document.querySelector('input[placeholder="владелец/репозиторий"]'), ${JSON.stringify(REPO)});
+    // Записывает уход с поля, а не каждый знак (Я-67 «FamilyCore»).
+    const repo = document.querySelector('input[placeholder="владелец/репозиторий"]');
+    set(repo, ${JSON.stringify(REPO)});
+    blur(repo);
     const token = document.querySelector('input[type=password]');
     set(token, ${JSON.stringify(GOOD_TOKEN)});
     blur(token);
