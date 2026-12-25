@@ -24,7 +24,9 @@ import { FUEL_HINTS, MISMATCH_PERCENT, type FuelField } from '../modules/log/fue
 import { formatMoney, formatNumber, parseNumber } from '../modules/log/numbers.ts'
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
+import { differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useYearAsk } from './useYearAsk.tsx'
 
 /** Текстовые поля вида — строкой ввода. */
@@ -84,8 +86,9 @@ export function EntryForm({
   // перепишет ту же запись, а не заведёт вторую.
   const [newId] = useState(ulid)
   const { busy, once } = useOnce()
+  useUnsaved(differs(initial, draft))
 
-  const check = checkDraft(draft)
+  const check= checkDraft(draft)
   const year = useYearAsk(check.errors.length > 0 ? [] : entryDates(draft, base))
   const odometerNote = odometerWarning(draft, base?.id ?? newId, entries, today())
   const fuelOf = (carId: string) => cars.find((car) => car.id === carId)?.fuel
