@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
-import type { Car, Route, Trip } from '../app/model.ts'
+import type { Car, Point, Route, Trip } from '../app/model.ts'
 import { UNDO_HINT } from '../deleted.ts'
 import { activeCars, defaultCarId, MISSING_CAR } from '../modules/log/cars.ts'
 import {
@@ -18,6 +18,7 @@ import {
   newRouteDraft,
   pairsOf,
   pointNames,
+  ROUTE_TOGETHER,
   routeAlive,
   routeDeletion,
   routeDraftOf,
@@ -46,18 +47,19 @@ import {
 } from '../modules/routes/trips.ts'
 import { formatDateLoose, nowIso, plural, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
-import { differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
-import { useUnsaved } from '../shared/ui/useUnsaved.ts'
+import { useEdited } from './useEdited.ts'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { useNow, useRoutes, useTimer, type RoutesData } from './useRoutes.ts'
 import { useYearAsk } from './useYearAsk.tsx'
 
-/** Что открыто вместо вкладки: форма точки, маршрута или поездки. `id` / `base` нет — новая. */
+/** Что открыто вместо вкладки: форма точки, маршрута или поездки. `base` — запись, какой её открыли; нет — новая. */
 type Mode =
-  | { kind: 'point'; id: string | null; draft: PointDraft }
-  | { kind: 'route'; id: string | null; draft: RouteDraft }
+  | { kind: 'point'; draft: PointDraft; base?: Point }
+  | { kind: 'route'; draft: RouteDraft; base?: Route }
   | { kind: 'trip'; draft: TripDraft; base?: Trip }
   | null
 
@@ -178,10 +180,10 @@ function Overview({ ctx, onPair }: { ctx: Context; onPair: (pair: Pair) => void 
   const pairs = pairsOf(data.routes, data.points)
   const points = sortPoints(data.points)
   const routes = pairs.flatMap((pair) => pair.routes)
-  const addPoint = () => open({ kind: 'point', id: null, draft: newPointDraft(data.points) })
+  const addPoint = () => open({ kind: 'point', draft: newPointDraft(data.points) })
   const addRoute = () => {
     const [first, second] = points
-    open({ kind: 'route', id: null, draft: newRouteDraft(first?.id, second?.id) })
+    open({ kind: 'route', draft: newRouteDraft(first?.id, second?.id) })
   }
 
   return (
@@ -255,7 +257,7 @@ function Overview({ ctx, onPair }: { ctx: Context; onPair: (pair: Pair) => void 
               <button
                 type="button"
                 className="car"
-                onClick={() => open({ kind: 'point', id: point.id, draft: pointDraftOf(point) })}
+                onClick={() => open({ kind: 'point', draft: pointDraftOf(point), base: point })}
               >
                 <span className="car__name">{point.name}</span>
                 <span className="muted">{point.city}</span>
@@ -308,7 +310,7 @@ function PairView({ ctx, fromId, toId, onBack }: { ctx: Context; fromId: string;
               <button
                 type="button"
                 className="btn"
-                onClick={() => open({ kind: 'route', id: null, draft: newRouteDraft(fromId, toId) })}
+                onClick={() => open({ kind: 'route', draft: newRouteDraft(fromId, toId) })}
               >
                 Добавить маршрут
               </button>
@@ -347,7 +349,7 @@ function RouteBlock({ ctx, route, stats }: { ctx: Context; route: Route; stats: 
             Карта ↗
           </a>
         )}
-        <button type="button" className="btn" onClick={() => open({ kind: 'route', id: route.id, draft: routeDraftOf(route) })}>
+        <button type="button" className="btn" onClick={() => open({ kind: 'route', draft: routeDraftOf(route), base: route })}>
           Править
         </button>
       </div>
@@ -592,8 +594,29 @@ function Errors({ list }: { list: readonly string[] }) {
 /*
  * Запись в формах ниже — одна за раз (`useOnce`, Я-49 «FamilyCore»), а id
  * новой записи — один на открытую форму: «Сохранить» после сбоя перепишет
- * ту же запись, а не заведёт вторую.
+ * ту же запись, а не заведёт вторую. Правка пишет только изменённое — поверх
+ * свежей записи (`useEdited`, Р-49).
  */
+
+/** Имена полей в ответе формы — слова её подписей. */
+const POINT_NAMES: FieldNames<Point> = { name: 'имя', city: 'город' }
+
+const ROUTE_NAMES: FieldNames<Route> = {
+  fromId: 'откуда',
+  toId: 'куда',
+  name: 'имя',
+  link: 'ссылка на Яндекс Карты',
+  note: 'заметка',
+}
+
+const TRIP_NAMES: FieldNames<Trip> = {
+  routeId: 'маршрут',
+  date: 'дата',
+  start: 'время выезда',
+  minutes: 'минут в пути',
+  carId: 'машина',
+  note: 'заметка',
+}
 
 /**
  * Форма точки: имя и город; город новой — из последней заведённой. Точку
@@ -606,7 +629,7 @@ function PointForm({
   onChange,
   onDone,
 }: {
-  mode: { kind: 'point'; id: string | null; draft: PointDraft }
+  mode: { kind: 'point'; draft: PointDraft; base?: Point }
   data: RoutesData
   onChange: (mode: Mode) => void
   onDone: () => void
@@ -616,22 +639,31 @@ function PointForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
-  const [start] = useState(mode.draft)
-  useUnsaved(differs(start, mode.draft))
-  const base = mode.id === null ? undefined : data.points.find((point) => point.id === mode.id)
-  const result = buildPoint(mode.draft, base, newId, nowIso())
-  const block = base ? pointDeleteBlock(base.id, data.routes, data.parkings) : null
+  const edit = useEdited('points', mode.base, mode.draft)
+  const build = (draft: PointDraft) => buildPoint(draft, edit.opened, newId, nowIso())
+  const result = build(mode.draft)
+  // Удаляют живую точку, а не открытую: удалённой в другом окне кнопка ни к чему.
+  const live = data.points.find((point) => point.id === mode.base?.id)
+  const block = live ? pointDeleteBlock(live.id, data.routes, data.parkings) : null
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        onDone()
+        if ((await work()) !== null) onDone()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  function save(revive = false) {
+    setTried(true)
+    edit.forget()
+    if (!result.ok) return
+    const clean = build(edit.start)
+    void run(() => edit.save(result.point, { untouched: clean.ok ? clean.point : undefined, revive }))
   }
 
   const field = (key: keyof PointDraft) => (event: { target: { value: string } }) =>
@@ -642,11 +674,10 @@ function PointForm({
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        setTried(true)
-        if (result.ok) void run(() => db.put('points', result.point))
+        save()
       }}
     >
-      <h2 className="entry-form__title">{base ? 'Точка' : 'Новая точка'}</h2>
+      <h2 className="entry-form__title">{mode.base ?'Точка' : 'Новая точка'}</h2>
       <label className="field">
         <span>Имя</span>
         <input name="point-name" value={mode.draft.name} autoComplete="off" placeholder="Дом" onChange={field('name')} />
@@ -658,8 +689,9 @@ function PointForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      <EditedNote result={edit.result} names={POINT_NAMES} onRevive={() => save(true)} onClose={() => edit.close(onDone)} />
 
-      {asking && base ? (
+      {asking && live ? (
         <div className="panel confirm">
           {block ? (
             <>
@@ -673,13 +705,13 @@ function PointForm({
             </>
           ) : (
             <>
-              <p>Удалить точку «{base.name}»?</p>
+              <p>Удалить точку «{live.name}»?</p>
               <div className="row">
                 <button
                   type="button"
                   className="btn btn--danger"
                   disabled={busy}
-                  onClick={() => void run(() => db.remove('points', base.id))}
+                  onClick={() => void run(() => db.remove('points', live.id))}
                 >
                   Удалить
                 </button>
@@ -692,7 +724,7 @@ function PointForm({
         </div>
       ) : (
         <div className="form__actions row--wrap">
-          {base && (
+          {live && (
             <button type="button" className="btn btn--danger" onClick={() => setAsking(true)}>
               Удалить
             </button>
@@ -720,7 +752,7 @@ function RouteForm({
   onChange,
   onDone,
 }: {
-  mode: { kind: 'route'; id: string | null; draft: RouteDraft }
+  mode: { kind: 'route'; draft: RouteDraft; base?: Route }
   data: RoutesData
   onChange: (mode: Mode) => void
   onDone: () => void
@@ -730,23 +762,35 @@ function RouteForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
-  const [start] = useState(mode.draft)
-  useUnsaved(differs(start, mode.draft))
-  const base = mode.id === null ? undefined : data.routes.find((route) => route.id === mode.id)
-  const result = buildRoute(mode.draft, base, newId, nowIso())
+  const edit = useEdited('routes', mode.base, mode.draft)
+  const build = (draft: RouteDraft) => buildRoute(draft, edit.opened, newId, nowIso())
+  const result = build(mode.draft)
   const points = sortPoints(data.points)
-  const count = base ? tripsOf(base.id, data.trips).length : 0
+  // Удаляют живой маршрут, а не открытый: удалённому в другом окне кнопка ни к чему.
+  const live = data.routes.find((route) => route.id === mode.base?.id)
+  const count = live ? tripsOf(live.id, data.trips).length : 0
+  const paired = [mode.draft.fromId, mode.draft.toId].every((id) => points.some((point) => point.id === id))
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        onDone()
+        if ((await work()) !== null) onDone()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  function save(revive = false) {
+    setTried(true)
+    edit.forget()
+    if (!result.ok) return
+    const clean = build(edit.start)
+    void run(() =>
+      edit.save(result.route, { untouched: clean.ok ? clean.route : undefined, together: ROUTE_TOGETHER, revive }),
+    )
   }
 
   function remove(route: Route) {
@@ -780,11 +824,10 @@ function RouteForm({
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        setTried(true)
-        if (result.ok) void run(() => db.put('routes', result.route))
+        save()
       }}
     >
-      <h2 className="entry-form__title">{base ? 'Маршрут' : 'Новый маршрут'}</h2>
+      <h2 className="entry-form__title">{mode.base ?'Маршрут' : 'Новый маршрут'}</h2>
       {points.length < 2 && <p className="warning">Для маршрута нужны две точки — сначала заведите их в «Точках».</p>}
       {pointSelect('fromId', 'Откуда')}
       {pointSelect('toId', 'Куда')}
@@ -803,19 +846,26 @@ function RouteForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={edit.result}
+        names={ROUTE_NAMES}
+        // Удалили и точку — возвращать маршрут не к чему.
+        onRevive={paired ? () => save(true) : undefined}
+        onClose={() => edit.close(onDone)}
+      />
 
-      {asking && base ? (
+      {asking && live ? (
         <div className="panel confirm">
           {count === 0 ? (
-            <p>Удалить маршрут «{base.name}»?</p>
+            <p>Удалить маршрут «{live.name}»?</p>
           ) : (
             <p>
-              Вместе с маршрутом «{base.name}» {plural(count, ['удалится', 'удалятся', 'удалятся'])} {tripsCount(count)} — и
+              Вместе с маршрутом «{live.name}» {plural(count, ['удалится', 'удалятся', 'удалятся'])} {tripsCount(count)} — и
               на других устройствах после синхронизации. {UNDO_HINT}
             </p>
           )}
           <div className="row row--wrap">
-            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(base)}>
+            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(live)}>
               {count === 0 ? 'Удалить' : 'Удалить с поездками'}
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -825,7 +875,7 @@ function RouteForm({
         </div>
       ) : (
         <div className="form__actions row--wrap">
-          {base && (
+          {live && (
             <button type="button" className="btn btn--danger" onClick={() => setAsking(true)}>
               Удалить
             </button>
@@ -867,9 +917,10 @@ function TripForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
-  useUnsaved(differs(initial, draft))
-  const result = buildTrip(draft, base, newId, nowIso())
-  const year = useYearAsk(result.ok ? [{ value: draft.date, was: base?.date, use: 'past' }] : [])
+  const edit = useEdited('trips', base, draft)
+  const build = (from: TripDraft) => buildTrip(from, edit.opened, newId, nowIso())
+  const result = build(draft)
+  const year = useYearAsk(result.ok ? [{ value: draft.date, was: edit.opened?.date, use: 'past' }] : [])
   const names = pointNames(data.points)
 
   const routes = pairsOf(data.routes, data.points)
@@ -885,16 +936,24 @@ function TripForm({
     carOptions.push({ id: draft.carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
   }
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        onDone()
+        if ((await work()) !== null) onDone()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  function save(revive = false) {
+    setTried(true)
+    edit.forget()
+    if (!result.ok || !year.passes()) return
+    const clean = build(edit.start)
+    void run(() => edit.save(result.trip, { untouched: clean.ok ? clean.trip : undefined, revive }))
   }
 
   const text = (key: keyof TripDraft) => (event: { target: { value: string } }) =>
@@ -905,8 +964,7 @@ function TripForm({
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        setTried(true)
-        if (result.ok && year.passes()) void run(() => db.put('trips', result.trip))
+        save()
       }}
     >
       <h2 className="entry-form__title">{base ? `Поездка · ${SOURCE_LABELS[base.source] ?? base.source}` : 'Поездка вручную'}</h2>
@@ -953,6 +1011,13 @@ function TripForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={edit.result}
+        names={TRIP_NAMES}
+        // Удалили и маршрут — возвращать поездку не к чему.
+        onRevive={routeAlive(draft.routeId, data.routes, data.points) ? () => save(true) : undefined}
+        onClose={() => edit.close(onDone)}
+      />
       {!asking && year.question}
 
       {asking && base ? (

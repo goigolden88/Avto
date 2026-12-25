@@ -44,16 +44,18 @@ import { MISSING_POINT, sortPoints } from '../modules/routes/points.ts'
 import { pointNames } from '../modules/routes/routes.ts'
 import { formatDateLoose, nowIso, plural, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
-import { differs, leaveQuietly } from '../shared/ui/leave.ts'
+import { leaveQuietly } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
-import { useUnsaved } from '../shared/ui/useUnsaved.ts'
+import { useEdited } from './useEdited.ts'
 import { useParkings, type ParkingsData } from './useParkings.ts'
 import { useYearAsk } from './useYearAsk.tsx'
 
-/** Что открыто вместо экрана: форма места или отметки. `id` / `base` нет — новая. */
+/** Что открыто вместо экрана: форма места или отметки. `base` — запись, какой её открыли; нет — новая. */
 type Mode =
-  | { kind: 'parking'; id: string | null; draft: ParkingDraft }
+  | { kind: 'parking'; draft: ParkingDraft; base?: Parking }
   | { kind: 'visit'; draft: VisitDraft; base?: ParkingVisit }
   | null
 
@@ -151,7 +153,7 @@ function pointText(parking: Parking, names: ReadonlyMap<string, string>): string
 function Overview({ ctx, onPlace }: { ctx: Context; onPlace: (id: string) => void }) {
   const { data, names, open } = ctx
   const groups = parkingsByCity(data.parkings)
-  const addPlace = () => open({ kind: 'parking', id: null, draft: newParkingDraft(data.parkings, data.points) })
+  const addPlace = () => open({ kind: 'parking', draft: newParkingDraft(data.parkings, data.points) })
 
   return (
     <>
@@ -256,7 +258,7 @@ function PlaceView({ ctx, parkingId, onBack }: { ctx: Context; parkingId: string
               <button
                 type="button"
                 className="btn"
-                onClick={() => open({ kind: 'parking', id: parking.id, draft: parkingDraftOf(parking) })}
+                onClick={() => open({ kind: 'parking', draft: parkingDraftOf(parking), base: parking })}
               >
                 Править
               </button>
@@ -379,8 +381,34 @@ function Errors({ list }: { list: readonly string[] }) {
 /*
  * Запись в формах ниже — одна за раз (`useOnce`, Я-49 «FamilyCore»), а id
  * новой записи — один на открытую форму: «Сохранить» после сбоя перепишет
- * ту же запись, а не заведёт вторую.
+ * ту же запись, а не заведёт вторую. Правка пишет только изменённое — поверх
+ * свежей записи (`useEdited`, Р-49).
  */
+
+/** Имена полей в ответе формы — слова её подписей. */
+const PARKING_NAMES: FieldNames<Parking> = {
+  kind: 'вид',
+  where: 'где',
+  city: 'город',
+  pointId: 'у какой точки',
+  price: 'цена',
+  link: 'ссылка',
+  note: 'заметка',
+}
+
+/** То же у отметки: результат и минуты зовутся по виду места. */
+function visitNames(kind: PlaceKind): FieldNames<ParkingVisit> {
+  const { ask, minutesField } = KIND_TEXTS[kind]
+  const [minutes = ''] = minutesField.split(' — ')
+  return {
+    parkingId: 'место',
+    date: 'дата',
+    time: 'время',
+    result: ask.toLowerCase(),
+    searchMinutes: minutes.toLowerCase(),
+    note: 'заметка',
+  }
+}
 
 /**
  * Форма места: вид — кнопкой, у нового — парковка; где и город
@@ -397,7 +425,7 @@ function ParkingForm({
   onDone,
   onDeleted,
 }: {
-  mode: { kind: 'parking'; id: string | null; draft: ParkingDraft }
+  mode: { kind: 'parking'; draft: ParkingDraft; base?: Parking }
   data: ParkingsData
   onChange: (mode: Mode) => void
   onDone: () => void
@@ -408,27 +436,36 @@ function ParkingForm({
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
-  const [start] = useState(mode.draft)
-  useUnsaved(differs(start, mode.draft))
-  const base = mode.id === null ? undefined : data.parkings.find((parking) => parking.id === mode.id)
-  const result = buildParking(mode.draft, base, newId, nowIso())
-  const count = base ? visitsOf(base.id, data.visits).length : 0
+  const edit = useEdited('parkings', mode.base, mode.draft)
+  const build = (draft: ParkingDraft) => buildParking(draft, edit.opened, newId, nowIso())
+  const result = build(mode.draft)
+  // Удаляют живое место, а не открытое: удалённому в другом окне кнопка ни к чему.
+  const live = data.parkings.find((parking) => parking.id === mode.base?.id)
+  const count = live ? visitsOf(live.id, data.visits).length : 0
 
   const points = sortPoints(data.points).map((point) => ({ id: point.id, name: point.name }))
   if (mode.draft.pointId !== '' && !points.some((point) => point.id === mode.draft.pointId)) {
     points.push({ id: mode.draft.pointId, name: MISSING_POINT })
   }
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>, after: () => void) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        after()
+        if ((await work()) !== null) after()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  function save(revive = false) {
+    setTried(true)
+    edit.forget()
+    if (!result.ok) return
+    const clean = build(edit.start)
+    void run(() => edit.save(result.parking, { untouched: clean.ok ? clean.parking : undefined, revive }), onDone)
   }
 
   function remove(parking: Parking) {
@@ -448,11 +485,10 @@ function ParkingForm({
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        setTried(true)
-        if (result.ok) void run(() => db.put('parkings', result.parking), onDone)
+        save()
       }}
     >
-      <h2 className="entry-form__title">{base ? 'Место' : 'Новое место'}</h2>
+      <h2 className="entry-form__title">{mode.base ? 'Место' : 'Новое место'}</h2>
       <div className="field">
         <span>Вид</span>
         <div className="row row--wrap" role="group" aria-label="Вид места">
@@ -509,19 +545,20 @@ function ParkingForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      <EditedNote result={edit.result} names={PARKING_NAMES} onRevive={() => save(true)} onClose={() => edit.close(onDone)} />
 
-      {asking && base ? (
+      {asking && live ? (
         <div className="panel confirm">
           {count === 0 ? (
-            <p>Удалить место «{base.where}»?</p>
+            <p>Удалить место «{live.where}»?</p>
           ) : (
             <p>
-              Вместе с местом «{base.where}» {plural(count, ['удалится', 'удалятся', 'удалятся'])} {visitsCount(count)} — и
+              Вместе с местом «{live.where}» {plural(count, ['удалится', 'удалятся', 'удалятся'])} {visitsCount(count)} — и
               на других устройствах после синхронизации. {UNDO_HINT}
             </p>
           )}
           <div className="row row--wrap">
-            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(base)}>
+            <button type="button" className="btn btn--danger" disabled={busy} onClick={() => remove(live)}>
               {count === 0 ? 'Удалить' : 'Удалить с отметками'}
             </button>
             <button type="button" className="btn" onClick={() => setAsking(false)}>
@@ -531,7 +568,7 @@ function ParkingForm({
         </div>
       ) : (
         <div className="form__actions row--wrap">
-          {base && (
+          {live && (
             <button type="button" className="btn btn--danger" onClick={() => setAsking(true)}>
               Удалить
             </button>
@@ -562,11 +599,13 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
-  useUnsaved(differs(initial, draft))
-  const kind =kindOf(data.parkings.find((parking) => parking.id === draft.parkingId))
+  const edit = useEdited('parkingVisits', base, draft)
+  const place = data.parkings.find((parking) => parking.id === draft.parkingId)
+  const kind = kindOf(place)
   const texts = KIND_TEXTS[kind]
-  const result = buildVisit(draft, base, newId, nowIso(), kind)
-  const year = useYearAsk(result.ok ? [{ value: draft.date, was: base?.date, use: 'past' }] : [])
+  const build = (from: VisitDraft) => buildVisit(from, edit.opened, newId, nowIso(), kind)
+  const result = build(draft)
+  const year = useYearAsk(result.ok ? [{ value: draft.date, was: edit.opened?.date, use: 'past' }] : [])
 
   const places = parkingsByCity(data.parkings).flatMap((group) =>
     group.parkings.map((parking) => ({ id: parking.id, name: `${parking.where} · ${parking.city}` })),
@@ -575,16 +614,24 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
     places.push({ id: draft.parkingId, name: MISSING_PARKING })
   }
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        onDone()
+        if ((await work()) !== null) onDone()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  function save(revive = false) {
+    setTried(true)
+    edit.forget()
+    if (!result.ok || !year.passes()) return
+    const clean = build(edit.start)
+    void run(() => edit.save(result.visit, { untouched: clean.ok ? clean.visit : undefined, revive }))
   }
 
   const text = (key: keyof VisitDraft) => (event: { target: { value: string } }) => setDraft({ ...draft, [key]: event.target.value })
@@ -594,8 +641,7 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        setTried(true)
-        if (result.ok && year.passes()) void run(() => db.put('parkingVisits', result.visit))
+        save()
       }}
     >
       <h2 className="entry-form__title">{base ? 'Отметка' : 'Новая отметка'}</h2>
@@ -654,6 +700,13 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={edit.result}
+        names={visitNames(kind)}
+        // Удалили и место — возвращать отметку не к чему.
+        onRevive={place ? () => save(true) : undefined}
+        onClose={() => edit.close(onDone)}
+      />
       {!asking && year.question}
 
       {asking && base ? (

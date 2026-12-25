@@ -6,7 +6,9 @@ import { activeCars, MISSING_CAR } from '../modules/log/cars.ts'
 import {
   buildEntry,
   checkDraft,
+  ENTRY_TOGETHER,
   entryDates,
+  entryNames,
   fieldLabel,
   KIND_FIELDS,
   KIND_LABELS,
@@ -24,9 +26,9 @@ import { FUEL_HINTS, MISMATCH_PERCENT, type FuelField } from '../modules/log/fue
 import { formatMoney, formatNumber, parseNumber } from '../modules/log/numbers.ts'
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
-import { differs } from '../shared/ui/leave.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
-import { useUnsaved } from '../shared/ui/useUnsaved.ts'
+import { useEdited } from './useEdited.ts'
 import { useYearAsk } from './useYearAsk.tsx'
 
 /** Текстовые поля вида — строкой ввода. */
@@ -52,7 +54,8 @@ const NUMBER_FIELDS: readonly KindField[] = ['liters', 'price', 'amount', 'odome
  * предупреждение — сохраняется всё равно, как введено (Р-06). Бак до и
  * после — процентами, по желанию (Р-25). Пробег, который не сходится
  * с соседними записями машины, — тоже предупреждение, под полем (Р-33).
- * Далёкий год — вопрос с галочкой по «Сохранить» (Р-46).
+ * Далёкий год — вопрос с галочкой по «Сохранить» (Р-46). Правка пишет только
+ * изменённое — поверх свежей записи (Р-49).
  *
  * Чего не хватает, видно после первого «Сохранить»: кричать «нет суммы»
  * на пустой форме, которую только открыли, незачем.
@@ -86,10 +89,10 @@ export function EntryForm({
   // перепишет ту же запись, а не заведёт вторую.
   const [newId] = useState(ulid)
   const { busy, once } = useOnce()
-  useUnsaved(differs(initial, draft))
+  const edit = useEdited('entries', base, draft)
 
-  const check= checkDraft(draft)
-  const year = useYearAsk(check.errors.length > 0 ? [] : entryDates(draft, base))
+  const check = checkDraft(draft)
+  const year = useYearAsk(check.errors.length > 0 ? [] : entryDates(draft, edit.opened))
   const odometerNote = odometerWarning(draft, base?.id ?? newId, entries, today())
   const fuelOf = (carId: string) => cars.find((car) => car.id === carId)?.fuel
 
@@ -101,25 +104,33 @@ export function EntryForm({
     options.push({ id: draft.carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
   }
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        onDone()
+        if ((await work()) !== null) onDone()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
   }
 
-  function save() {
+  function save(revive = false) {
     setTried(true)
-    const result = buildEntry(draft, base, newId, nowIso())
-    if (!result.ok || !year.passes()) return
+    edit.forget()
+    const build = (from: EntryDraft) => buildEntry(from, edit.opened, newId, nowIso())
+    const made = build(draft)
+    if (!made.ok || !year.passes()) return
+    const clean = build(edit.start)
     void run(async () => {
-      await db.put('entries', result.entry)
-      await onSaved?.(result.entry)
+      const saved = await edit.save(made.entry, {
+        untouched: clean.ok ? clean.entry : undefined,
+        together: ENTRY_TOGETHER,
+        revive,
+      })
+      if (saved) await onSaved?.(saved)
+      return saved
     })
   }
 
@@ -321,6 +332,13 @@ export function EntryForm({
           </p>
         ))}
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={edit.result}
+        names={entryNames(draft.kind)}
+        // Удалили и машину — возвращать записи не к чему.
+        onRevive={cars.some((car) => car.id === draft.carId) ? () => save(true) : undefined}
+        onClose={() => edit.close(onDone)}
+      />
       {!asking && year.question}
 
       {asking && base ? (

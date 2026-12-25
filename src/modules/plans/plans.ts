@@ -33,6 +33,7 @@ import {
   toDateStr,
   type DateStr,
 } from '../../shared/core/dates.ts'
+import type { FieldOf } from '../../shared/core/edited.ts'
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
 import { KIND_LABELS, newDraft, withKind, type EntryDraft } from '../log/entries.ts'
 import type { FormDate } from '../log/far.ts'
@@ -176,6 +177,9 @@ export function buildPlan(draft: PlanDraft, base: Plan | undefined, id: string, 
   if (note) plan.note = note
   return { ok: true, plan }
 }
+
+/** Поля, верные только вместе (Р-49): вид срока — это «по» и повтор, с ними дата и пробег. */
+export const PLAN_TOGETHER: readonly (readonly FieldOf<Plan>[])[] = [['date', 'until', 'everyMonths', 'odometer']]
 
 /** Даты формы, о годе которых стоит переспросить (Р-46), — только поля выбранного срока. */
 export function planDates(draft: PlanDraft, base: Plan | undefined): FormDate[] {

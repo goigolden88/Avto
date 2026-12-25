@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from '../../app/model.ts'
+import { applyEdit } from '../../shared/core/edited.ts'
 import {
   buildEntry,
   checkDraft,
   draftOf,
+  ENTRY_TOGETHER,
   entryDates,
   entryDetails,
+  entryNames,
   KIND_FIELDS,
   KIND_LABELS,
   KINDS,
@@ -432,6 +435,57 @@ describe('бак — Р-25', () => {
 
   it('строка «главное» про бак не говорит — у бака своя полоска', () => {
     expect(entryDetails(entry('E1', { kind: 'fuel', liters: 40, tankBefore: 0.25, tankAfter: 1 }), '₽')).not.toContain('бак')
+  })
+})
+
+describe('правка поверх свежей записи — Р-49', () => {
+  const later = '2026-10-17T10:00:00.000Z'
+  const build = (draft: EntryDraft, base: Entry): Entry => {
+    const result = buildEntry(draft, base, 'другой', later)
+    if (!result.ok) throw new Error(result.errors.join('; '))
+    return result.entry
+  }
+
+  it('нетронутая форма ничего не пишет, хотя сборка поля приводит', () => {
+    const opened = entry('E1', { kind: 'fine', violation: ' скорость ', note: 'камера ', what: 'от другого вида' })
+    const same = build(draftOf(opened), opened)
+    expect(same).toMatchObject({ violation: 'скорость', note: 'камера', paid: false })
+    const result = applyEdit(opened, opened, same, { untouched: same, together: ENTRY_TOGETHER })
+    expect(result).toEqual({ kind: 'saved', record: opened })
+  })
+
+  it('там — сумма, здесь — примечание: целы обе', () => {
+    const opened = entry('E1', { kind: 'fuel', amount: 2000, liters: 40, price: 50 })
+    const lying = { ...opened, amount: 2200, price: 55 }
+    const edited = build({ ...draftOf(opened), note: 'полный бак' }, opened)
+    const result = applyEdit(lying, opened, edited, { untouched: build(draftOf(opened), opened), together: ENTRY_TOGETHER })
+    expect(result).toEqual({ kind: 'saved', record: { ...lying, note: 'полный бак' } })
+  })
+
+  it('там — сумма, здесь — литры: три числа из формы, форма говорит о стёртом', () => {
+    const opened = entry('E1', { kind: 'fuel', amount: 2000, liters: 40, price: 50 })
+    const lying = { ...opened, amount: 2200, price: 55 }
+    const edited = build({ ...draftOf(opened), liters: '20', amount: '' }, opened)
+    const result = applyEdit(lying, opened, edited, { untouched: build(draftOf(opened), opened), together: ENTRY_TOGETHER })
+    expect(result).toMatchObject({ kind: 'over', record: { liters: 20, price: 50, amount: 1000 } })
+    expect(result.kind === 'over' && [...result.fields].sort()).toEqual(['amount', 'price'])
+  })
+
+  it('вместе с видом — всё, что есть не у каждого вида', () => {
+    const together = ENTRY_TOGETHER.find((group) => group.includes('kind')) ?? []
+    const some = KINDS.flatMap((kind) => KIND_FIELDS[kind]).filter((field) => !KINDS.every((kind) => KIND_FIELDS[kind].includes(field)))
+    expect([...together].sort()).toEqual([...new Set(['kind', ...some])].sort())
+  })
+
+  it('имена полей — слова подписей', () => {
+    expect(entryNames('repair')).toMatchObject({
+      note: 'примечание',
+      amount: 'сумма',
+      station: 'АЗС',
+      odometer: 'пробег',
+      what: 'что делали',
+      consumption: 'расход по компьютеру',
+    })
   })
 })
 
