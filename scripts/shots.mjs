@@ -113,6 +113,9 @@ const SCREENS = [
   { name: 'newdash', path: '/', title: 'Авто', prepare: addNewDash, last: true, openOnly: true },
   // «Недавно удалённое»: запись с длинным словом и машина со всеми записями.
   { name: 'deleted', path: '/settings', title: 'Настройки', prepare: openDeleted, last: true },
+  // Запись правили в двух окнах (Р-49): ответ формы и вопрос об удалённой — после «удалённого», оно считает строки.
+  { name: 'edited', path: '/plans', title: 'Планы', prepare: () => savePlanAfter({ what: 'сменить ремень', odometer: 71_000 }), last: true, openOnly: true },
+  { name: 'gone', path: '/plans', title: 'Планы', prepare: () => savePlanAfter({ deleted: true }), last: true, openOnly: true },
 ]
 
 /**
@@ -585,6 +588,33 @@ async function openNearby() {
 async function askPlanDelete() {
   await tapFirst('.plan__open, .plan button')
   await press('Удалить')
+}
+
+/**
+ * Первый план открыт, а его тем временем поправили мимо экрана — как в другом
+ * окне; «Сохранить» — и форма отвечает.
+ */
+async function savePlanAfter(aside) {
+  await tapFirst('.plan__open')
+  await run(`new Promise((done, fail) => {
+    const what = document.querySelector('[name="plan-what"]').value;
+    const open = indexedDB.open('avto-demo');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('plans', 'readwrite');
+      const plans = tx.objectStore('plans');
+      plans.getAll().onsuccess = (event) => {
+        const plan = event.target.result.find((each) => each.what === what && !each.deleted);
+        plans.put({ ...plan, ...${JSON.stringify(aside)} });
+      };
+      tx.oncomplete = () => { open.result.close(); done(true); };
+      tx.onerror = () => fail(tx.error);
+    };
+  })`)
+  await fill('plan-what', 'заменить ремень и ролики')
+  await fill('plan-odometer', '72000')
+  await press('Сохранить')
+  await waitFor(`document.querySelector('form [role="alert"]')`, 'ответ формы')
 }
 
 /** Раскрывает блок по заголовку, если он свёрнут. */

@@ -28,7 +28,7 @@
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
  * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
- * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96). Проверки прибавляются вместе с экранами.
+ * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96), правка в двух окнах (#97). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -377,6 +377,41 @@ async function reload(until = HOME_READY, what = 'главный экран') {
   await markOld()
   await send('Page.reload')
   await loaded(until, what)
+}
+
+/**
+ * Вторая вкладка того же браузера с приложением — второе окно человека: база
+ * одна. `there(work)` выполняет шаги в ней — помощники те же — и возвращается в
+ * первую. Вкладка на время шагов — впереди: у задней браузер придерживает таймеры.
+ */
+async function secondTab() {
+  const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+  const tab = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(APP)}`, { method: 'PUT' }).then((r) => r.json())
+  const first = socket
+  await connect(tab.webSocketDebuggerUrl)
+  const second = socket
+
+  const there = async (work) => {
+    socket = second
+    await send('Page.bringToFront')
+    try {
+      await work()
+    } finally {
+      socket = first
+      await send('Page.bringToFront')
+    }
+  }
+  await there(async () => {
+    await send('Runtime.enable')
+    await send('Page.enable')
+    await loaded(HOME_READY, 'главный экран второй вкладки')
+  })
+
+  const close = async () => {
+    second.close()
+    await fetch(`http://127.0.0.1:${port}/json/close/${tab.id}`)
+  }
+  return { there, close }
 }
 
 /** Сеть вкл/выкл — для проверки работы из кеша service worker. */
@@ -3346,6 +3381,320 @@ async function importCarScenario() {
 }
 
 /**
+ * Правка поверх свежей записи (#97, Р-49): вторая вкладка того же браузера —
+ * второе окно человека, и правка в ней доходит до первой так же. Там сумма,
+ * здесь заметка — в базе обе; одно поле — остаётся здешнее, и форма об этом
+ * говорит; удалили там — «Сохранить» здесь ничего не заводит и спрашивает.
+ * Последнее — у всех восьми форм одной функцией `goneThere`: новой форме —
+ * своя строка. Точки, маршруты, поездки и план — от прежних сценариев части;
+ * машину «Правка», её запись и место «у правки» заводит сам.
+ */
+async function editedScenario() {
+  // Форм восемь, и каждая открывается в двух окнах: ждать появления, а не время, — иначе часть не уложится в срок.
+  const press = async (find, what) => {
+    await waitFor(`(${find}) instanceof Element`, what)
+    await act(`(${find}).click()`)
+    await sleep(150)
+  }
+  const tap = (label) => press(`[...document.querySelectorAll('button')].find((el) => el.textContent.trim() === ${JSON.stringify(label)})`, `кнопка «${label}»`)
+  const pick = (selector, text) => press(`[...document.querySelectorAll('${selector}')].find((el) => el.textContent.includes(${JSON.stringify(text)}))`, `${selector}: «${text}»`)
+  const type = async (name, value) => {
+    await waitFor(`document.querySelector('[name="${name}"]') !== null`, `поле ${name}`)
+    await act(`set(field('${name}'), ${JSON.stringify(value)})`)
+    await sleep(100)
+  }
+  const value = (name) => run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+  const asked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
+  const button = (label) => run(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === ${JSON.stringify(label)})`)
+  /** Ответ формы; нет его — пусто. */
+  const note = () => run(`document.querySelector('form [role="alert"]')?.innerText ?? ''`)
+  /** «Сохранить» — и форма закрылась или ответила. */
+  const save = async (name) => {
+    await act(`field('${name}').closest('form').querySelector('[type="submit"]').click()`)
+    await sleep(150)
+    await waitFor(`document.querySelector('[name="${name}"]') === null || document.querySelector('form [role="alert"]') !== null`, `${name}: записано`)
+    await sleep(150)
+  }
+  /** «Удалить» в открытой форме — и формы больше нет. */
+  const remove = async () => {
+    await tap('Удалить')
+    await press(`document.querySelector('.confirm .btn--danger')`, 'вопрос перед удалением')
+    await waitFor(`document.querySelector('.confirm') === null`, 'удалено')
+    await sleep(150)
+  }
+  /** Все записи хранилища вместе с метками удаления — мимо экрана. */
+  const all = (store) =>
+    run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const got = open.result.transaction('${store}').objectStore('${store}').getAll()
+        got.onsuccess = () => { open.result.close(); done(got.result) }
+      }
+    })`)
+  const live = async (store) => (await all(store)).filter((each) => !each.deleted)
+
+  const { there, close } = await secondTab()
+
+  /** Экран с нуля: форма, открытая раньше, закрыта. */
+  const come = async (path, ready) => {
+    for (const hash of [path === '/' ? '/plans' : '/', path]) {
+      await run(`location.hash = ${JSON.stringify(hash)}`)
+      await sleep(200)
+    }
+    await waitFor(`document.querySelector(${JSON.stringify(ready)}) !== null`, `${path}: ${ready}`)
+  }
+  /** Раскрыть блок; на экране он всегда, а раскрыт ли — помнит устройство. */
+  const reveal = async (title) => {
+    await waitFor(`[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === ${JSON.stringify(title)})`, `блок «${title}»`)
+    await sleep(150)
+    await act(`
+      const button = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === ${JSON.stringify(title)})
+      if (button.getAttribute('aria-expanded') === 'false') button.click()
+    `)
+    await sleep(100)
+  }
+  const pair = async () => {
+    await come('/routes', '.pair__head')
+    await pick('.pair__head', 'Гараж → Дача')
+  }
+  const place = async () => {
+    await come('/routes/parkings', '.parking__open')
+    await pick('.parking__open', 'у правки')
+  }
+  const car = async () => {
+    await come('/settings', '.fold__btn')
+    await reveal('Машины')
+    await pick('.car', 'Правка')
+  }
+  const entry = async () => {
+    await come('/', '.entry')
+    await pick('.entry', 'АЗС правки')
+  }
+  const plan = async () => {
+    await come('/plans', '.plan__open')
+    await pick('.plan__open', 'помыть двигатель')
+  }
+
+  // ─ Своё: машина, заправка на ней, место с отметкой.
+  await come('/settings', '.fold__btn')
+  await reveal('Машины')
+  await tap('Добавить машину')
+  await type('car-name', 'Правка')
+  await save('car-name')
+  await come('/', '.journal')
+  await tap('Добавить запись')
+  await act(`choose(field('car'), optionByText('car', 'Правка'))`)
+  await sleep(200)
+  await type('station', 'АЗС правки')
+  await type('liters', '40')
+  await type('price', '50')
+  await save('station')
+  await come('/routes/parkings', '.parkings .row')
+  await tap('Добавить место')
+  await type('parking-where', 'у правки')
+  await type('parking-city', 'Тверь')
+  await save('parking-where')
+  await place()
+  await tap('Отметить')
+  await tap('сразу')
+  await save('visit-minutes')
+
+  // ─ Там — сумма, здесь — примечание: целы обе.
+  const mine = async () => (await live('entries')).find((each) => each.station === 'АЗС правки')
+  await entry()
+  await there(async () => {
+    await entry()
+    await type('price', '')
+    await type('amount', '2200')
+    await save('amount')
+  })
+  const seenAmount = await value('amount')
+  await type('note', 'дописал здесь')
+  await save('note')
+  const both = await mine()
+  check(
+    'в двух окнах: там сумма, здесь примечание — в базе обе, форма закрылась без вопросов',
+    seenAmount === '2000' && both.amount === 2200 && both.price === 55 && both.liters === 40 && both.note === 'дописал здесь' && (await value('note')) === null,
+    JSON.stringify(both),
+  )
+
+  // ─ Одно поле там и тут: осталось здешнее, форма говорит; вернули прежнее — записалось.
+  await entry()
+  await there(async () => {
+    await entry()
+    await type('note', 'правка там')
+    await save('note')
+  })
+  await type('note', 'правка здесь')
+  await save('note')
+  const answer = await note()
+  check(
+    'одно поле в двух окнах: записано здешнее, форма называет поле',
+    (await mine()).note === 'правка здесь' && has(answer, 'Записано.') && has(answer, 'примечание') && has(answer, 'Осталось ваше'),
+    answer,
+  )
+  await type('note', 'дописал здесь')
+  await save('note')
+  check('после ответа вернули прежнее — записалось, форма закрылась', (await mine()).note === 'дописал здесь' && (await value('note')) === null, JSON.stringify(await mine()))
+
+  // ─ Машина: то же в форме, которой черновик держат «Настройки»; записанное не держит уход.
+  const mineCar = async () => (await live('cars')).find((each) => each.name.startsWith('Правка'))
+  await car()
+  await there(async () => {
+    await car()
+    await type('car-plate', 'А001АА')
+    await type('car-tank', '45')
+    await save('car-plate')
+  })
+  await type('car-plate', 'В002ВВ')
+  await save('car-plate')
+  const carAnswer = await note()
+  const changed = await mineCar()
+  check(
+    'машина: госномер здешний, бак — из другого окна, форма говорит',
+    changed.plate === 'В002ВВ' && changed.tank === 45 && has(carAnswer, 'госномер') && !has(carAnswer, 'бак'),
+    `${JSON.stringify(changed)}; ${carAnswer}`,
+  )
+  await pick('.tab', 'Планы')
+  check('ответ на экране, а всё записано — вкладка открывается без вопроса', (await asked()) === false && (await run('location.hash')) === '#/plans', await run('location.hash'))
+
+  // ─ План открыли и сохранили без правки: время прежнее.
+  const minePlan = async () => (await live('plans')).find((each) => each.what === 'помыть двигатель')
+  const planBefore = await minePlan()
+  await plan()
+  await save('plan-what')
+  const planAfter = await minePlan()
+  check('план сохранён без правки — запись не тронута', planAfter.updatedAt === planBefore.updatedAt && (await value('plan-what')) === null, `${planBefore.updatedAt} → ${planAfter.updatedAt}`)
+
+  /** Открыто здесь, удалено там: «Сохранить» — вопрос и ни одной новой записи; «вернуть» — та же запись с правкой. */
+  const goneThere = async ({ what, store, form, name, text, key }) => {
+    const before = { all: (await all(store)).length, ids: (await live(store)).map((each) => each.id) }
+    await form()
+    const title = await run(`document.querySelector('.entry-form__title')?.textContent ?? ''`)
+    await there(async () => {
+      await form()
+      await remove()
+    })
+    await sleep(300)
+    const left = (await live(store)).map((each) => each.id)
+    const [id] = before.ids.filter((each) => !left.includes(each))
+    await type(name, text)
+    await save(name)
+    const said = await note()
+    check(
+      `${what}: удалили там, «Сохранить» здесь — вопрос, записей не прибавилось, набранное на месте`,
+      left.length === before.ids.length - 1 &&
+        (await live(store)).length === left.length &&
+        (await all(store)).length === before.all &&
+        has(said, 'эту запись удалили') &&
+        (await value(name)) === text &&
+        (await run(`document.querySelector('.entry-form__title')?.textContent ?? ''`)) === title,
+      `живых ${before.ids.length} → ${left.length} → ${(await live(store)).length}; ${said}`,
+    )
+    await tap('Вернуть с моей правкой')
+    await waitFor(`document.querySelector('[name="${name}"]') === null`, `${what}: форма закрылась`)
+    const back = (await live(store)).find((each) => each.id === id)
+    check(
+      `${what}: «Вернуть» — та же запись, с правкой`,
+      back !== undefined && String(back[key]) === text && (await live(store)).length === before.ids.length && (await value(name)) === null,
+      JSON.stringify(back),
+    )
+  }
+
+  await goneThere({ what: 'запись журнала', store: 'entries', form: entry, name: 'note', text: 'вернул', key: 'note' })
+  await goneThere({
+    what: 'точка',
+    store: 'points',
+    form: async () => {
+      await come('/routes', '.routes .fold__btn')
+      await reveal('Точки')
+      await pick('.car', 'Баня')
+    },
+    name: 'point-city',
+    text: 'Клин',
+    key: 'city',
+  })
+  await goneThere({
+    what: 'маршрут',
+    store: 'routes',
+    form: async () => {
+      await pair()
+      await press(
+        `[...([...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'в объезд')?.closest('section').querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === 'Править')`,
+        '«Править» у маршрута «в объезд»',
+      )
+    },
+    name: 'route-note',
+    text: 'вернул',
+    key: 'note',
+  })
+  await goneThere({
+    what: 'поездка',
+    store: 'trips',
+    form: async () => {
+      await pair()
+      await reveal('Поездки')
+      await pick('.trip', '43 мин')
+    },
+    name: 'trip-minutes',
+    text: '44',
+    key: 'minutes',
+  })
+  await goneThere({
+    what: 'отметка места',
+    store: 'parkingVisits',
+    form: async () => {
+      await place()
+      await pick('.visit', '')
+    },
+    name: 'visit-minutes',
+    text: '9',
+    key: 'searchMinutes',
+  })
+  await goneThere({
+    what: 'место',
+    store: 'parkings',
+    form: async () => {
+      await place()
+      await tap('Править')
+    },
+    name: 'parking-note',
+    text: 'вернул',
+    key: 'note',
+  })
+  await goneThere({ what: 'план', store: 'plans', form: plan, name: 'plan-note', text: 'вернул', key: 'note' })
+  await goneThere({ what: 'машина', store: 'cars', form: car, name: 'car-plate', text: 'С003СС', key: 'plate' })
+
+  // ─ Удалили и машину: возвращать запись не к чему. Прежняя ушла вместе с машиной — заводится новая.
+  await come('/', '.journal')
+  await tap('Добавить запись')
+  await act(`choose(field('car'), optionByText('car', 'Правка'))`)
+  await sleep(200)
+  await type('station', 'АЗС правки')
+  await type('liters', '40')
+  await type('price', '50')
+  await save('station')
+  await entry()
+  await there(async () => {
+    await car()
+    await remove()
+  })
+  await sleep(300)
+  await type('note', 'поздно')
+  const entriesBefore = (await all('entries')).length
+  await save('note')
+  check(
+    'удалили запись вместе с машиной — форма говорит об этом, вернуть не предлагает',
+    has(await note(), 'эту запись удалили') && !(await button('Вернуть с моей правкой')) && (await button('Понятно')) && (await mine()) === undefined && (await all('entries')).length === entriesBefore,
+    await note(),
+  )
+  await tap('Понятно')
+  check('«Понятно» — форма закрыта без вопроса', (await value('note')) === null && (await asked()) === false)
+
+  await close()
+}
+
+/**
  * Машины и журнал (Авто-3, задача 2): завести машину, заправка двумя числами
  * с третьим посчитанным, правка, удаление с подтверждением, отбор по виду и
  * периоду, главная машина, архив и удаление машины. Валюта к этому моменту —
@@ -4494,7 +4843,7 @@ const PARTS = {
   plans: [seedJournal, plansScenario],
   launch: [seedJournal, launchScenario, importScenario],
   // Копии нужны записи во всех хранилищах — их заводит двойной тап.
-  taps: [seedJournal, doubleTapScenario, farYearScenario, leaveScenario, importCarScenario, backupScenario],
+  taps: [seedJournal, doubleTapScenario, farYearScenario, leaveScenario, importCarScenario, editedScenario, backupScenario],
 }
 
 // Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который
