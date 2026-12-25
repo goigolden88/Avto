@@ -19,6 +19,10 @@
  * который лежит в `src/` сейчас. Падает с ненулевым кодом, если браузер
  * сообщил об ошибке или проверка не сошлась.
  *
+ * Сценарии идут частями — несколько браузеров разом (`smoke-parts.mjs`), у
+ * каждой части своя пустая база. Состав частей — `PARTS` внизу файла; новый
+ * сценарий вписать туда, иначе прогон упадёт. Одна часть: `npm run smoke -- plans`.
+ *
  * Обвязка — из прогона «Трапезы», у них — из «Делу Время»; сценарий — свой:
  * скелет Авто-3 (главный экран, «Настройки», валюта, синхронизация, работа
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
@@ -30,18 +34,16 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { build, preview } from 'vite'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { reportPart, runSteps, splitRun } from './smoke-parts.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Адрес собранного приложения. Заполняется, когда поднимется сервер. */
 let APP = ''
-
-/** Свой порт отладки, чтобы не столкнуться с открытым браузером. */
-const DEBUG_PORT = 9333
 
 /**
  * Где искать браузер. Годится любой на Chromium: Chrome, Edge, Chromium.
@@ -80,11 +82,8 @@ function findBrowser() {
  * сервера — вместе с `base` из vite.config.ts.
  */
 async function startServer() {
-  // Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который
-  // молча проверяет вчерашнюю сборку, показывает зелёное на сломанном коде.
-  await build({ root: ROOT, logLevel: 'warn' })
-
-  const server = await preview({ root: ROOT })
+  // Порт — любой свободный: части идут разом, и рядом может идти другой прогон.
+  const server = await preview({ root: ROOT, preview: { port: 0 } })
   const url = server.resolvedUrls?.local?.[0]
   if (!url) {
     await server.close()
@@ -95,11 +94,12 @@ async function startServer() {
   return server
 }
 
-/** Адрес вкладки в протоколе отладки. */
+/** Адрес вкладки в протоколе отладки. Порт браузер выбирает сам и пишет в профиль. */
 async function pageSocket() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
-      const tabs = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json())
+      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
       const page = tabs.find((tab) => tab.type === 'page')
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -870,13 +870,13 @@ async function scenario() {
     `запросов к GitHub: ${github.requests}`,
   )
 
-  await syncScenario()
-  await journalScenario()
-  await askScenario()
-  await routesScenario()
-  await parkingsScenario()
-  await plansScenario()
+}
 
+/**
+ * Установленное приложение: адрес запуска, «Рядом», демо и работа без сети.
+ * В журнале к этому моменту одна заправка, валюта «$».
+ */
+async function launchScenario() {
   // ─ Адрес запуска установленного приложения — та же «Главная»: ?app=avto
   // ничего не переключает (Р-22).
   await open(new URL(START_URL, APP).href)
@@ -921,15 +921,11 @@ async function scenario() {
   const offlineCurrency = await foldSummary('Валюта')
   check('без сети данные на месте: валюта та, что пришла синхронизацией', offlineCurrency === '· $', offlineCurrency)
   await offline(false)
-
-  await importScenario()
-  await doubleTapScenario()
-  await backupScenario()
 }
 
 /**
  * Копия данных (#56): файл → база стёрта → восстановление из файла. Идёт
- * последним: к этому моменту записи есть во всех хранилищах, а базу «avto»
+ * последним в своей части, после двойного тапа: к этому моменту записи есть во всех хранилищах, а базу «avto»
  * сценарий стирает.
  */
 async function backupScenario() {
@@ -3856,11 +3852,102 @@ async function syncScenario() {
   await send('Fetch.disable')
 }
 
+// ─── Начало части ──────────────────────────────────────────────────────────
+
+/**
+ * То, что оставляют «Настройки», синхронизация и журнал: машина «Солярис 2»
+ * с одной заправкой сегодня, валюта «$», токен вписан, а синхронизация
+ * выключена. Удалённое — тоже: дальше сценарии проверяют, что оно не всплывает.
+ * Пишется мимо экрана: через экран это проверяет часть `base`.
+ */
+async function seedJournal() {
+  await send('Runtime.enable')
+  await send('Page.enable')
+  await open(APP)
+  await run(`(async () => {
+    const d = new Date()
+    const date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((each) => String(each).padStart(2, '0')).join('-')
+    const updatedAt = d.toISOString()
+    const car = '01JABCDEFGHJKMNPQRSTVWX001'
+    const mom = '01JABCDEFGHJKMNPQRSTVWX002'
+    // Базы заводит само приложение, и не все к первому экрану: открытая раньше него вышла бы пустой.
+    const made = async (name) => {
+      for (let i = 0; i < 200; i++) {
+        if ((await indexedDB.databases()).some((each) => each.name === name)) return
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      throw new Error('начало части: приложение не завело базу ' + name)
+    }
+    const put = async (name, stores) => {
+      await made(name)
+      await new Promise((done, fail) => {
+        const open = indexedDB.open(name)
+        open.onerror = () => fail(open.error)
+        open.onsuccess = () => {
+          const base = open.result
+          const tx = base.transaction(Object.keys(stores), 'readwrite')
+          for (const [store, rows] of Object.entries(stores)) for (const row of rows) tx.objectStore(store).put(row)
+          tx.oncomplete = () => { base.close(); done() }
+          tx.onerror = () => { base.close(); fail(tx.error) }
+        }
+      })
+    }
+    await put('avto', {
+      cars: [
+        { id: car, updatedAt, name: 'Солярис 2', fuel: '95' },
+        { id: mom, updatedAt, name: 'Мамина', fuel: '98', deleted: true },
+      ],
+      entries: [
+        { id: '01JABCDEFGHJKMNPQRSTVWX011', updatedAt, carId: car, kind: 'fuel', date, amount: 2000, liters: 40, price: 55.5, station: 'Лукойл', fuel: '95', odometer: 10000, tankAfter: 1 },
+        { id: '01JABCDEFGHJKMNPQRSTVWX012', updatedAt, carId: mom, kind: 'wash', date, amount: 500, deleted: true },
+        { id: '01JABCDEFGHJKMNPQRSTVWX013', updatedAt, carId: car, kind: 'fuel', date, amount: 2830.5, liters: 50, price: 56.61, station: 'Газпром', fuel: '95', odometer: 10600, deleted: true },
+      ],
+      plans: [{ id: '01JABCDEFGHJKMNPQRSTVWXYZ0', updatedAt, carId: '01JABCDEFGHJKMNPQRSTVWXYZ1', what: 'план с телефона', deleted: true }],
+      prefs: [{ id: 'prefs:main', updatedAt, currency: '$' }],
+      settings: [
+        { key: 'demoOffered', value: true },
+        { key: 'mainCar', value: mom },
+        { key: 'syncEnabled', value: false },
+      ],
+    })
+    await put('family', {
+      token: [{ key: 'token', value: ${JSON.stringify(GOOD_TOKEN)} }, { key: 'expires', value: ${JSON.stringify(TOKEN_EXPIRES)} }],
+      repos: [{ key: 'avto', value: ${JSON.stringify(REPO)} }],
+    })
+  })()`)
+  await reload()
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
+
+/**
+ * Части прогона: идут разом, у каждой свой браузер и пустая база, внутри —
+ * шаги подряд. Каждый `…Scenario` — ровно в одной части, забытый роняет прогон.
+ *
+ * Новый сценарий — в конец той части, чьи данные ему нужны; своих данных
+ * не ждёт — в самую короткую (время частей — в конце вывода). Сценарии
+ * одной части видят записи друг друга, разных — нет.
+ */
+const PARTS = {
+  // Пустая база → валюта → синхронизация → машины и журнал: каждый ждёт данные прежнего.
+  base: [scenario, syncScenario, journalScenario, askScenario],
+  // Местам нужны точки из «Маршрутов».
+  routes: [seedJournal, routesScenario, parkingsScenario],
+  plans: [seedJournal, plansScenario],
+  launch: [seedJournal, launchScenario, importScenario],
+  // Копии нужны записи во всех хранилищах — их заводит двойной тап.
+  taps: [seedJournal, doubleTapScenario, backupScenario],
+}
+
+// Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который
+// молча проверяет вчерашнюю сборку, показывает зелёное на сломанном коде.
+const steps = await splitRun(import.meta.url, PARTS, () => build({ root: ROOT, logLevel: 'warn' }))
 
 let server
 let browser
 let profile
+
+process.on('exit', () => browser?.kill())
 
 try {
   server = await startServer()
@@ -3869,7 +3956,7 @@ try {
     findBrowser(),
     [
       '--headless=new',
-      `--remote-debugging-port=${DEBUG_PORT}`,
+      '--remote-debugging-port=0',
       // Пустой временный профиль: своей базы у прогона нет и быть не должно.
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -3880,7 +3967,7 @@ try {
   )
 
   await connect(await pageSocket())
-  await scenario()
+  await runSteps(steps, checks)
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -3914,8 +4001,9 @@ if (problems.length > 0) {
 const bad = failed.length > 0 || problems.length > 0
 console.log(
   bad
-    ? `\nПрогон не прошёл: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
-    : `\nПрогон прошёл: ${checks.length} проверок, ошибок нет`,
+    ? `\nЧасть не прошла: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
+    : `\nЧасть прошла: ${checks.length} проверок, ошибок нет`,
 )
 
+await reportPart(checks, problems)
 process.exit(bad ? 1 : 0)
