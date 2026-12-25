@@ -15,7 +15,7 @@ import { deletedRows } from '../deleted.ts'
 import { defaultCarId, sortCars } from '../modules/log/cars.ts'
 import { IMPORT_SPECS, planLogImport } from '../modules/log/import.ts'
 import { REMIND_EARLY_TEXT, STATE_LABELS } from '../modules/plans/plans.ts'
-import { CURRENCY_HINTS, CURRENCY_MAX, DEFAULT_CURRENCY, readCurrency, withCurrency } from '../modules/prefs/prefs.ts'
+import { CURRENCY_HINTS, CURRENCY_MAX, DEFAULT_CURRENCY, PREFS_ID, readCurrency, withCurrency } from '../modules/prefs/prefs.ts'
 import { ROUTES_PATH } from '../modules/routes/tab.ts'
 import { reminders } from '../notify.ts'
 import { formatDate, nowIso } from '../shared/core/dates.ts'
@@ -186,7 +186,10 @@ function CurrencySettings() {
     }
     setError('')
     try {
-      await db.put('prefs', next)
+      // Одно поле — поверх свежей записи (Р-49); записи ещё нет — первая правка её заводит.
+      const { currency: chosen } = next
+      const written = await db.update('prefs', PREFS_ID, (fresh) => ({ ...fresh, currency: chosen }))
+      if (written === null) await db.put('prefs', next)
     } catch (failure) {
       setError(describe(failure))
     }

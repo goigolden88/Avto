@@ -6,6 +6,7 @@
  */
 
 import type { Point, Route, Trip } from '../../app/model.ts'
+import type { FieldOf } from '../../shared/core/edited.ts'
 import { MISSING_POINT } from './points.ts'
 
 /** Поля формы маршрута — строками, как в полях ввода. Точки — id, пусто — не выбрана. */
@@ -46,6 +47,9 @@ export function buildRoute(draft: RouteDraft, base: Route | undefined, id: strin
   if (note) route.note = note
   return { ok: true, route }
 }
+
+/** Поля, верные только вместе (Р-49): половины двух разных пар дали бы третью. */
+export const ROUTE_TOGETHER: readonly (readonly FieldOf<Route>[])[] = [['fromId', 'toId']]
 
 /** Имена живых точек по id. */
 export function pointNames(points: readonly Point[]): Map<string, string> {

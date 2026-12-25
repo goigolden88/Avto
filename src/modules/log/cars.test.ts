@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Car, Entry } from '../../app/model.ts'
+import { applyEdit } from '../../shared/core/edited.ts'
 import {
   activeCars,
   buildCar,
@@ -53,6 +54,14 @@ describe('машина из формы', () => {
       ok: true,
       car: { id: 'C1', updatedAt: at, name: 'Мамина', fuel: '95', tank: 50, archived: true },
     })
+  })
+
+  it('нетронутая форма ничего не пишет, хотя сборка поля приводит (Р-49)', () => {
+    const opened = car('C1', { name: ' Солярис ', plate: '', fuel: '95 ', archived: true })
+    const same = buildCar(carDraftOf(opened), opened, 'другой', '2026-10-17T10:00:00.000Z')
+    if (!same.ok) throw new Error(same.errors.join('; '))
+    expect(same.car).toMatchObject({ name: 'Солярис', fuel: '95' })
+    expect(applyEdit(opened, opened, same.car, { untouched: same.car })).toEqual({ kind: 'saved', record: opened })
   })
 
   it('черновик машины — бак с запятой', () => {

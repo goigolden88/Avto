@@ -22,6 +22,7 @@ import {
   listPlans,
   newPlanDraft,
   odometerText,
+  PLAN_TOGETHER,
   planCarOptions,
   planDates,
   planDraftOf,
@@ -39,23 +40,25 @@ import {
 } from '../modules/plans/plans.ts'
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
-import { askToLeave, differs } from '../shared/ui/leave.ts'
+import { askToLeave } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useToday } from '../shared/ui/useToday.ts'
-import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { EntryForm } from './EntryForm.tsx'
+import { useEdited } from './useEdited.ts'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { usePlans } from './usePlans.ts'
 import { useYearAsk } from './useYearAsk.tsx'
 
 /**
- * Что открыто вместо списка: форма плана (`id` нет — новый) или запись «Ремонт»
- * по «Сделано». `nextId` — id следующего регулярного плана, один на открытое
+ * Что открыто вместо списка: форма плана (`base` — план, каким его открыли; нет —
+ * новый) или запись «Ремонт» по «Сделано». `nextId` — id следующего регулярного плана, один на открытое
  * «Сделано»: повтор после сбоя перепишет тот же, а не заведёт второй.
  */
 type Mode =
-  | { kind: 'plan'; id: string | null; draft: PlanDraft }
+  | { kind: 'plan'; draft: PlanDraft; base?: Plan }
   | { kind: 'done'; plan: Plan; nextId: string; draft: EntryDraft }
   | null
 
@@ -148,7 +151,7 @@ function Overview({
 
   function add() {
     const carId = defaultCarId(cars, entries, mainId)
-    if (carId !== null) open({ kind: 'plan', id: null, draft: newPlanDraft(carId) })
+    if (carId !== null) open({ kind: 'plan', draft: newPlanDraft(carId) })
   }
 
   function done(plan: Plan) {
@@ -156,7 +159,7 @@ function Overview({
     open({ kind: 'done', plan, nextId: ulid(), draft: doneDraft(plan, fuel, today()) })
   }
 
-  const edit = (plan: Plan) => open({ kind: 'plan', id: plan.id, draft: planDraftOf(plan) })
+  const edit = (plan: Plan) => open({ kind: 'plan', draft: planDraftOf(plan), base: plan })
 
   return (
     <>
@@ -331,11 +334,23 @@ function Errors({ list }: { list: readonly string[] }) {
   ))
 }
 
+/** Имена полей в ответе формы — слова её подписей; дата, «по» и повтор — всё это срок. */
+const PLAN_NAMES: FieldNames<Plan> = {
+  carId: 'машина',
+  what: 'что сделать',
+  date: 'срок',
+  until: 'срок',
+  everyMonths: 'срок',
+  odometer: 'ориентир по пробегу',
+  note: 'заметка',
+}
+
 /**
  * Форма плана — нового и правки: машина, что сделать, срок одной из четырёх
  * кнопок, ориентир по пробегу и заметка. Срок с датой без неё — подставлено
  * сегодня. Удаление — после вопроса; у сделанного — и «Вернуть в планы»
- * (Р-34), тоже после вопроса.
+ * (Р-34), тоже после вопроса. Правка пишет только изменённое — поверх свежего
+ * плана (Р-49): сделанный тем временем в другом окне остаётся сделанным.
  */
 function PlanForm({
   mode,
@@ -345,7 +360,7 @@ function PlanForm({
   onChange,
   onDone,
 }: {
-  mode: { kind: 'plan'; id: string | null; draft: PlanDraft }
+  mode: { kind: 'plan'; draft: PlanDraft; base?: Plan }
   plans: readonly Plan[]
   cars: readonly Car[]
   /** Журнал — для вопроса «Вернуть в планы»: есть ли ещё запись, которой сделано. */
@@ -359,22 +374,33 @@ function PlanForm({
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
   const { draft } = mode
-  const [start] = useState(draft)
-  useUnsaved(differs(start, draft))
-  const base =mode.id === null ? undefined : plans.find((plan) => plan.id === mode.id)
-  const result = buildPlan(draft, base, newId, nowIso())
-  const year = useYearAsk(result.ok ? planDates(draft, base) : [])
+  const edit = useEdited('plans', mode.base, draft)
+  const build = (from: PlanDraft) => buildPlan(from, edit.opened, newId, nowIso())
+  const result = build(draft)
+  const year = useYearAsk(result.ok ? planDates(draft, edit.opened) : [])
+  // Удаляют и возвращают живой план, а не открытый: удалённому в другом окне кнопки ни к чему.
+  const live = plans.find((plan) => plan.id === mode.base?.id && !plan.deleted)
 
+  /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        onDone()
+        if ((await work()) !== null) onDone()
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
+  }
+
+  function save(revive = false) {
+    setTried(true)
+    edit.forget()
+    if (!result.ok || !year.passes()) return
+    const clean = build(edit.start)
+    void run(() =>
+      edit.save(result.plan, { untouched: clean.ok ? clean.plan : undefined, together: PLAN_TOGETHER, revive }),
+    )
   }
 
   // Планы — из базы, а не с экрана: вернуть или поправить их могли и на другом устройстве.
@@ -391,11 +417,10 @@ function PlanForm({
       className="form entry-form"
       onSubmit={(event) => {
         event.preventDefault()
-        setTried(true)
-        if (result.ok && year.passes()) void run(() => db.put('plans', result.plan))
+        save()
       }}
     >
-      <h2 className="entry-form__title">{base ? 'План' : 'Новый план'}</h2>
+      <h2 className="entry-form__title">{mode.base ?'План' : 'Новый план'}</h2>
 
       <label className="field">
         <span>Машина</span>
@@ -480,11 +505,18 @@ function PlanForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      <EditedNote
+        result={edit.result}
+        names={PLAN_NAMES}
+        // Удалили и машину — возвращать план не к чему.
+        onRevive={cars.some((car) => car.id === draft.carId && !car.deleted) ? () => save(true) : undefined}
+        onClose={() => edit.close(onDone)}
+      />
       {asking === null && year.question}
 
-      {asking === 'reopen' && base?.doneDate !== undefined ? (
+      {asking === 'reopen' && live?.doneDate !== undefined ? (
         <div className="panel confirm">
-          {reopenQuestion(base, plans, entries).map((each) => (
+          {reopenQuestion(live, plans, entries).map((each) => (
             <p key={each}>{each}</p>
           ))}
           <div className="row row--wrap">
@@ -493,7 +525,7 @@ function PlanForm({
               type="button"
               className="btn btn--primary"
               disabled={busy}
-              onClick={() => askToLeave(() => void run(() => reopen(base.id)))}
+              onClick={() => askToLeave(() => void run(() => reopen(live.id)))}
             >
               Вернуть в планы
             </button>
@@ -502,15 +534,15 @@ function PlanForm({
             </button>
           </div>
         </div>
-      ) : asking === 'delete' && base ? (
+      ) : asking === 'delete' && live ? (
         <div className="panel confirm">
-          <p>Удалить план «{base.what}»? {UNDO_HINT}</p>
+          <p>Удалить план «{live.what}»? {UNDO_HINT}</p>
           <div className="row">
             <button
               type="button"
               className="btn btn--danger"
               disabled={busy}
-              onClick={() => void run(() => db.remove('plans', base.id))}
+              onClick={() => void run(() => db.remove('plans', live.id))}
             >
               Удалить
             </button>
@@ -521,12 +553,12 @@ function PlanForm({
         </div>
       ) : (
         <div className="form__actions row--wrap">
-          {base && (
+          {live && (
             <button type="button" className="btn btn--danger" onClick={() => setAsking('delete')}>
               Удалить
             </button>
           )}
-          {base?.doneDate !== undefined && (
+          {live?.doneDate !== undefined && (
             <button type="button" className="btn" onClick={() => setAsking('reopen')}>
               Вернуть в планы
             </button>

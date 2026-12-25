@@ -13,6 +13,7 @@
 
 import type { Entry, EntryKind } from '../../app/model.ts'
 import { isDateStr } from '../../shared/core/dates.ts'
+import type { FieldOf } from '../../shared/core/edited.ts'
 import type { FormDate } from './far.ts'
 import { fuelMissingText,solveFuel, type FuelField } from './fuel.ts'
 import { formatMoney, formatNumber, numberInput, parseNumber } from './numbers.ts'
@@ -122,6 +123,25 @@ export function fieldLabel(field: KindField, kind: EntryKind): string {
     case 'paidDate':
       return 'Когда оплачен'
   }
+}
+
+/**
+ * Поля, верные только вместе (Р-49): три числа заправки и вид со всем, что есть
+ * не у каждого вида. Изменено одно — из формы берутся все.
+ */
+export const ENTRY_TOGETHER: readonly (readonly FieldOf<Entry>[])[] = [
+  ['amount', 'liters', 'price'],
+  ['kind', ...KIND_ONLY],
+]
+
+/** Имена полей посреди фразы — слова подписей: «пробег», а не «Пробег, км»; «АЗС» — прописными. */
+export function entryNames(kind: EntryKind): Partial<Record<FieldOf<Entry>, string>> {
+  const names: Partial<Record<FieldOf<Entry>, string>> = { carId: 'машина', kind: 'вид', date: 'дата', note: 'примечание' }
+  for (const field of ['amount', ...KIND_ONLY] as const) {
+    const [name = ''] = fieldLabel(field, kind).split(',')
+    names[field] = /^[А-ЯЁ]{2}/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1)
+  }
+  return names
 }
 
 /** Числовые поля формы — для разбора и сообщений «не число». */

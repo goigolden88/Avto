@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Car, Entry, Plan } from '../../app/model.ts'
 import { addDays } from '../../shared/core/dates.ts'
+import { applyEdit } from '../../shared/core/edited.ts'
 import { buildEntry, withKind } from '../log/entries.ts'
 import { mileagesOf } from '../log/pace.ts'
 import {
@@ -32,6 +33,7 @@ import {
   nextPlan,
   odometerDate,
   odometerText,
+  PLAN_TOGETHER,
   planCarOptions,
   planDates,
   planDraftOf,
@@ -143,6 +145,33 @@ describe('форма плана', () => {
       ok: true,
       plan: { id: 'p-1', updatedAt: '2026-10-19T00:00:00.000Z', carId: 'car-1', what: 'заменить колодки', date: '2026-11-01', doneDate: '2026-10-10', entryId: 'e-1' },
     })
+  })
+})
+
+describe('правка поверх свежего плана — Р-49', () => {
+  const later = '2026-10-19T00:00:00.000Z'
+  const build = (from: PlanDraft, base: Plan): Plan => {
+    const result = buildPlan(from, base, 'другой', later)
+    if (!result.ok) throw new Error(result.errors.join('; '))
+    return result.plan
+  }
+
+  it('нетронутая форма ничего не пишет, хотя сборка поля приводит', () => {
+    const opened = plan('p-1', { what: ' ТО-4 ', date: '2026-11-01', everyMonths: 0, note: '' })
+    const same = build(planDraftOf(opened), opened)
+    expect(same).toMatchObject({ what: 'ТО-4' })
+    expect(same.everyMonths).toBeUndefined()
+    const result = applyEdit(opened, opened, same, { untouched: same, together: PLAN_TOGETHER })
+    expect(result).toEqual({ kind: 'saved', record: opened })
+  })
+
+  it('там сменили вид срока, здесь — дату: срок из формы целиком, «сделано» — свежее', () => {
+    const opened = plan('p-1', { date: '2026-11-01' })
+    const lying = { ...opened, until: '2026-11-30', doneDate: '2026-10-18' }
+    const edited = build({ ...planDraftOf(opened), date: '2026-12-01' }, opened)
+    const result = applyEdit(lying, opened, edited, { untouched: build(planDraftOf(opened), opened), together: PLAN_TOGETHER })
+    expect(result).toMatchObject({ kind: 'over', fields: ['until'], record: { date: '2026-12-01', doneDate: '2026-10-18' } })
+    expect(result.kind === 'over' && result.record.until).toBeUndefined()
   })
 })
 

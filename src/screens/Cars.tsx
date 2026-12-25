@@ -12,12 +12,16 @@ import {
   entriesOf,
   sortCars,
   type CarDraft,
+  type CarResult,
 } from '../modules/log/cars.ts'
 import { entriesCount } from '../modules/log/filter.ts'
 import { FUEL_HINTS } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
+import type { Edited } from '../shared/core/edited.ts'
 import { ulid } from '../shared/core/id.ts'
 import { nowIso, plural } from '../shared/core/dates.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
@@ -33,13 +37,27 @@ function carLine(car: Car): string {
   return parts.join(' · ')
 }
 
-/** Форма машины; новой — `id` null. `saved` — черновик, с которым её открыли: с ним сверяется набранное. */
-type Editing = { kind: 'edit'; id: string | null; saved: CarDraft; draft: CarDraft; errors: string[] }
+/**
+ * Форма машины. `base` — машина, какой форму открыли, у новой её нет; `saved` —
+ * черновик того же мига: с ним сверяется набранное. `result` — чем кончилось
+ * «Сохранить», если машину тем временем изменили или удалили (Р-49).
+ */
+type Editing = {
+  kind: 'edit'
+  base?: Car
+  saved: CarDraft
+  draft: CarDraft
+  errors: string[]
+  result: Edited<Car> | null
+}
 
 /** Что открыто в блоке: форма машины или подтверждение удаления. */
 type Mode = Editing | { kind: 'delete'; id: string } | null
 
-const editing = (id: string | null, saved: CarDraft): Editing => ({ kind: 'edit', id, saved, draft: saved, errors: [] })
+const editing = (saved: CarDraft, base?: Car): Editing => ({ kind: 'edit', base, saved, draft: saved, errors: [], result: null })
+
+/** Имена полей в ответе формы — слова её подписей. */
+const CAR_NAMES: FieldNames<Car> = { name: 'название', plate: 'госномер', fuel: 'топливо', tank: 'объём бака' }
 
 /**
  * «Настройки» → «Машины» (Р-04): завести, поправить, убрать в архив,
@@ -75,35 +93,52 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   }, [reveal, loaded])
 
   const cars = data ? sortCars(data.cars) : []
+  const isLive = (id: string) => cars.some((car) => car.id === id)
+  // Открытую машину удалили в другом окне — строка с формой остаётся: в ней набранное.
+  const opened = mode?.kind === 'edit' ? mode.base : undefined
+  const rows = opened && !isLive(opened.id) ? sortCars([...cars, opened]) : cars
   const active = data ? activeCars(data.cars) : []
   const archived = cars.length - active.length
   const summary = data === null ? undefined : archived > 0 ? `${active.length} · ${archived} в архиве` : String(active.length)
 
+  /** `false` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
     setError('')
     try {
       await once(async () => {
-        await work()
-        setMode(null)
+        if ((await work()) !== false) setMode(null)
       })
     } catch (failure) {
       setError(notSaved(failure))
     }
   }
 
-  function save(form: Editing, newId: string) {
-    const base = form.id === null ? undefined : cars.find((car) => car.id === form.id)
-    const result = buildCar(form.draft, base, newId, nowIso())
-    if (!result.ok) {
-      setMode({ ...form, errors: result.errors })
-      return
-    }
-    void run(() => db.put('cars', result.car))
+  function save(form: Editing, newId: string, revive = false) {
+    const build = (draft: CarDraft) => buildCar(draft, form.base, newId, nowIso())
+    const made = build(form.draft)
+    // Прежний ответ — о прежнем «Сохранить».
+    setMode({ ...form, errors: made.ok ? [] : made.errors, result: null })
+    if (!made.ok) return
+    void run(() => (form.base ? saveEdited(form, form.base, made.car, build(form.saved), revive) : db.put('cars', made.car)))
+  }
+
+  /** Правка — только изменённое, поверх свежей машины (Р-49). `false` — закрывать форму рано. */
+  async function saveEdited(form: Editing, base: Car, made: Car, clean: CarResult, revive: boolean): Promise<boolean> {
+    const result = await db.putEdited('cars', base, made, { untouched: clean.ok ? clean.car : undefined, revive })
+    if (result.kind === 'saved') return true
+    // Записано — открытым дальше считается прежнее с правками человека, без чужих.
+    const next = result.kind === 'over' ? { base: result.opened, saved: form.draft } : {}
+    setMode((now) => (now?.kind === 'edit' && now.base?.id === base.id ? { ...now, ...next, result } : now))
+    return false
+  }
+
+  function closeNote(form: Editing) {
+    // После ответа дописали — убрать только ответ.
+    setMode(form.result?.kind === 'over' && unsaved ? { ...form, result: null } : null)
   }
 
   function setArchived(car: Car, value: boolean) {
-    const { archived: _archived, ...rest } = car
-    void run(() => db.put('cars', value ? { ...rest, archived: true } : rest))
+    void run(() => db.update('cars', car.id, ({ archived: _archived, ...rest }) => (value ? { ...rest, archived: true } : rest)))
   }
 
   function remove(car: Car) {
@@ -121,19 +156,21 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
       {loadError && <p className="error">База не открылась: {loadError}</p>}
       {data && (
         <>
-          {cars.length === 0 && <p className="muted">Машин пока нет. Заведите первую — с неё начнётся журнал.</p>}
+          {rows.length === 0 && <p className="muted">Машин пока нет. Заведите первую — с неё начнётся журнал.</p>}
 
           <ul className="plain">
-            {cars.map((car) => {
-              if (mode?.kind === 'edit' && mode.id === car.id) {
+            {rows.map((car) => {
+              if (mode?.kind === 'edit' && mode.base?.id === car.id) {
                 return (
                   <li key={car.id}>
                     <CarForm
                       mode={mode}
-                      car={car}
+                      // Удалённую в другом окне ни в архив, ни удалить.
+                      car={isLive(car.id) ? car : undefined}
                       onChange={(draft) => setMode({ ...mode, draft })}
                       busy={busy}
-                      onSave={(newId) => save(mode, newId)}
+                      onSave={(newId, revive) => save(mode, newId, revive)}
+                      onNoted={() => closeNote(mode)}
                       onCancel={() => setMode(null)}
                       onArchive={() => closing(() => setArchived(car, !car.archived))}
                       onDelete={() => setMode({ kind: 'delete', id: car.id })}
@@ -180,7 +217,7 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                   <button
                     type="button"
                     className="car"
-                    onClick={() => closing(() => setMode(editing(car.id, carDraftOf(car))))}
+                    onClick={() => closing(() => setMode(editing(carDraftOf(car), car)))}
                   >
                     <span className="car__name">
                       {car.name}
@@ -193,17 +230,18 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
             })}
           </ul>
 
-          {mode?.kind === 'edit' && mode.id === null ? (
+          {mode?.kind === 'edit' && !mode.base ? (
             <CarForm
               mode={mode}
               onChange={(draft) => setMode({ ...mode, draft })}
               busy={busy}
-              onSave={(newId) => save(mode, newId)}
+              onSave={(newId, revive) => save(mode, newId, revive)}
+              onNoted={() => closeNote(mode)}
               onCancel={() => setMode(null)}
             />
           ) : (
             <div className="row">
-              <button type="button" className="btn" onClick={() => closing(() => setMode(editing(null, EMPTY_CAR)))}>
+              <button type="button" className="btn" onClick={() => closing(() => setMode(editing(EMPTY_CAR)))}>
                 Добавить машину
               </button>
             </div>
@@ -244,21 +282,26 @@ function CarForm({
   busy,
   onChange,
   onSave,
+  onNoted,
   onCancel,
   onArchive,
   onDelete,
 }: {
-  mode: { draft: CarDraft; errors: string[] }
+  mode: Pick<Editing, 'draft' | 'errors' | 'result'>
+  /** Живая машина; новой и удалённой в другом окне — нет. */
   car?: Car
   /** Идёт запись — кнопки, которые пишут в базу, неактивны. */
   busy: boolean
   onChange: (draft: CarDraft) => void
-  onSave: (newId: string) => void
+  /** `revive` — вернуть удалённую: только ответом человека. */
+  onSave: (newId: string, revive?: boolean) => void
+  /** Ответ формы прочитан. */
+  onNoted: () => void
   onCancel: () => void
   onArchive?: () => void
   onDelete?: () => void
 }) {
-  const { draft, errors } = mode
+  const { draft, errors, result } = mode
   const [newId] = useState(ulid)
   const field = (key: keyof CarDraft) => (event: { target: { value: string } }) =>
     onChange({ ...draft, [key]: event.target.value })
@@ -306,6 +349,7 @@ function CarForm({
           {each}
         </p>
       ))}
+      <EditedNote result={result} names={CAR_NAMES} onRevive={() => onSave(newId, true)} onClose={onNoted} />
 
       <div className="form__actions row--wrap">
         {car && onDelete && (
