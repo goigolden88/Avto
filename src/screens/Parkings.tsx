@@ -47,6 +47,7 @@ import { ulid } from '../shared/core/id.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useParkings, type ParkingsData } from './useParkings.ts'
+import { useYearAsk } from './useYearAsk.tsx'
 
 /** Что открыто вместо экрана: форма места или отметки. `id` / `base` нет — новая. */
 type Mode =
@@ -555,6 +556,7 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
   const kind = kindOf(data.parkings.find((parking) => parking.id === draft.parkingId))
   const texts = KIND_TEXTS[kind]
   const result = buildVisit(draft, base, newId, nowIso(), kind)
+  const year = useYearAsk(result.ok ? [{ value: draft.date, was: base?.date, use: 'past' }] : [])
 
   const places = parkingsByCity(data.parkings).flatMap((group) =>
     group.parkings.map((parking) => ({ id: parking.id, name: `${parking.where} · ${parking.city}` })),
@@ -583,7 +585,7 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
       onSubmit={(event) => {
         event.preventDefault()
         setTried(true)
-        if (result.ok) void run(() => db.put('parkingVisits', result.visit))
+        if (result.ok && year.passes()) void run(() => db.put('parkingVisits', result.visit))
       }}
     >
       <h2 className="entry-form__title">{base ? 'Отметка' : 'Новая отметка'}</h2>
@@ -642,6 +644,7 @@ function VisitForm({ initial, base, data, onDone }: { initial: VisitDraft; base?
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      {!asking && year.question}
 
       {asking && base ? (
         <div className="panel confirm">

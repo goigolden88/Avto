@@ -11,7 +11,8 @@
  *
  * Правила — те же, что у формы: у заправки два числа из трёх, третье
  * считается и хранится (Р-06); три несходящихся — как есть, с заметкой;
- * топлива нет — топливо машины; пробег строкой «48.900» — тысячи (Р-33).
+ * топлива нет — топливо машины; пробег строкой «48.900» — тысячи (Р-33);
+ * далёкий год — как есть, с заметкой (Р-46).
  * «Уже есть» — живая запись той же машины с тем же видом, датой и суммой,
  * в базе или раньше в том же файле; внутри файла разный вписанный пробег —
  * разные записи.
@@ -21,7 +22,7 @@
  */
 
 import type { Entry, EntryKind, StoreRecord } from '../../app/model.ts'
-import { formatDate } from '../../shared/core/dates.ts'
+import { formatDate, toDateStr, type DateStr } from '../../shared/core/dates.ts'
 import type { StoreData } from '../../shared/core/db.ts'
 import {
   absent,
@@ -40,6 +41,7 @@ import {
 } from '../../shared/core/importing.ts'
 import { readCurrency } from '../prefs/prefs.ts'
 import { KIND_FIELDS, KIND_LABELS, KINDS, type KindField } from './entries.ts'
+import { isFar, yearText } from './far.ts'
 import { FUEL_FIELD_NAMES, FUEL_FIELDS, FUEL_HINTS, MISMATCH, solveFuel, type FuelField } from './fuel.ts'
 import { formatMoney, formatNumber, round2 } from './numbers.ts'
 import { parseOdometer } from './odometer.ts'
@@ -262,6 +264,11 @@ function readEntry(
 
   if (date === null) return refuse(absent(raw.date) ? 'нет даты' : `дата «${shown(raw.date)}» — не ГГГГ-ММ-ДД`)
 
+  // Далёкий год (Р-46) — не отказ: старые записи грузятся, но на опечатку стоит посмотреть.
+  const today = toDateStr(new Date(context.now))
+  const farYear = (value: DateStr) => `год ${yearText(value)} — проверьте, загрузится как есть`
+  if (isFar(date, 'past', today)) note(farYear(date))
+
   const entry: Entry = { id: context.newId(), updatedAt: context.now, carId: car.id, kind, date, amount: 0 }
 
   if (kind === 'fuel') {
@@ -331,8 +338,10 @@ function readEntry(
     entry.paid = raw.paid !== false
     if (entry.paid && !absent(raw.paidDate)) {
       const paidDate = dayOf(raw.paidDate)
-      if (paidDate !== null) entry.paidDate = paidDate
-      else note(`${FIELD_NAMES.paidDate} «${shown(raw.paidDate)}» — не ГГГГ-ММ-ДД, поле не загружено`)
+      if (paidDate !== null) {
+        entry.paidDate = paidDate
+        if (isFar(paidDate, 'past', today)) note(`${FIELD_NAMES.paidDate}: ${farYear(paidDate)}`)
+      } else note(`${FIELD_NAMES.paidDate} «${shown(raw.paidDate)}» — не ГГГГ-ММ-ДД, поле не загружено`)
     }
   }
 

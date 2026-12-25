@@ -6,6 +6,7 @@ import { activeCars, MISSING_CAR } from '../modules/log/cars.ts'
 import {
   buildEntry,
   checkDraft,
+  entryDates,
   fieldLabel,
   KIND_FIELDS,
   KIND_LABELS,
@@ -24,6 +25,7 @@ import { formatMoney, formatNumber, parseNumber } from '../modules/log/numbers.t
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useYearAsk } from './useYearAsk.tsx'
 
 /** Текстовые поля вида — строкой ввода. */
 const TEXT_FIELDS: readonly KindField[] = ['station', 'what', 'service', 'violation']
@@ -48,6 +50,7 @@ const NUMBER_FIELDS: readonly KindField[] = ['liters', 'price', 'amount', 'odome
  * предупреждение — сохраняется всё равно, как введено (Р-06). Бак до и
  * после — процентами, по желанию (Р-25). Пробег, который не сходится
  * с соседними записями машины, — тоже предупреждение, под полем (Р-33).
+ * Далёкий год — вопрос с галочкой по «Сохранить» (Р-46).
  *
  * Чего не хватает, видно после первого «Сохранить»: кричать «нет суммы»
  * на пустой форме, которую только открыли, незачем.
@@ -83,6 +86,7 @@ export function EntryForm({
   const { busy, once } = useOnce()
 
   const check = checkDraft(draft)
+  const year = useYearAsk(check.errors.length > 0 ? [] : entryDates(draft, base))
   const odometerNote = odometerWarning(draft, base?.id ?? newId, entries, today())
   const fuelOf = (carId: string) => cars.find((car) => car.id === carId)?.fuel
 
@@ -109,7 +113,7 @@ export function EntryForm({
   function save() {
     setTried(true)
     const result = buildEntry(draft, base, newId, nowIso())
-    if (!result.ok) return
+    if (!result.ok || !year.passes()) return
     void run(async () => {
       await db.put('entries', result.entry)
       await onSaved?.(result.entry)
@@ -314,6 +318,7 @@ export function EntryForm({
           </p>
         ))}
       {error && <p className="error">{error}</p>}
+      {!asking && year.question}
 
       {asking && base ? (
         <div className="panel confirm">

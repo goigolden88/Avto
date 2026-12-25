@@ -54,8 +54,8 @@ const VIEW_NAMES = { open: 'как открылся', unfolded: 'всё раск
  * `prepare` — что нажать после открытия, в обоих видах. `empty` — экран новой
  * установки, снимается до входа в демо. `last` — меняет то, что помнит
  * устройство (идёт замер, новая запись в демо): снимается последним.
- * `openOnly` — только «как открылся»: стоит на «Ниве», а к раскрытым видам
- * `newdash` уже сменил ей щиток и `deleted` удалил её.
+ * `openOnly` — только «как открылся»: раскрывать нечего, а у экрана на «Ниве»
+ * к раскрытым видам `newdash` уже сменил ей щиток и `deleted` удалил её.
  */
 const SCREENS = [
   { name: 'empty-home', path: '/', title: 'Авто', empty: true },
@@ -77,6 +77,9 @@ const SCREENS = [
   { name: 'allyear', path: '/', title: 'Авто', prepare: () => openYear('Все машины') },
   { name: 'fuel', path: '/', title: 'Авто', prepare: () => press('Добавить запись') },
   { name: 'fine', path: '/', title: 'Авто', prepare: openFine },
+  // Далёкий год (Р-46): вопрос с галочкой — с одной датой и с двумя.
+  { name: 'yearask', path: '/', title: 'Авто', prepare: () => askYear(['date']), openOnly: true },
+  { name: 'yeartwo', path: '/', title: 'Авто', prepare: () => askYear(['date', 'paidDate']), openOnly: true },
   { name: 'routes', path: '/routes', title: 'Маршруты' },
   { name: 'pair', path: '/routes', title: 'Маршруты', prepare: () => tapFirst('.pair__head') },
   { name: 'routeform', path: '/routes', title: 'Маршруты', prepare: () => press('Добавить маршрут') },
@@ -104,8 +107,8 @@ const SCREENS = [
   { name: 'longahead', path: '/', title: 'Авто', prepare: openLongAhead, last: true, openOnly: true },
   { name: 'longsum', path: '/', title: 'Авто', prepare: addLongSum, last: true },
   { name: 'longyear', path: '/', title: 'Авто', prepare: openLongYear, last: true },
-  // «АЗС подешевле» с названием одним длинным словом.
-  { name: 'longstation', path: '/', title: 'Авто', prepare: addLongStation, last: true },
+  // «АЗС подешевле»: «Газпромнефть» целым словом и название длиннее строки.
+  { name: 'longstation', path: '/', title: 'Авто', prepare: addLongStations, last: true },
   // Замена щитка внутри отрезка: оговорка под ценой километра.
   { name: 'newdash', path: '/', title: 'Авто', prepare: addNewDash, last: true, openOnly: true },
   // «Недавно удалённое»: запись с длинным словом и машина со всеми записями.
@@ -339,6 +342,16 @@ async function openFine() {
   await tapFirst('input[name="paid"]')
 }
 
+/** Оплаченный штраф с опечаткой в годе у названных дат: «Сохранить» спрашивает и не пишет. */
+async function askYear(names) {
+  await openFine()
+  await fill('amount', '500')
+  const typos = ['1026-10-15', '2062-10-20']
+  for (const [i, name] of names.entries()) await fill(name, typos[i])
+  await press('Сохранить')
+  await waitFor(`document.querySelector('[name="far-year"]')`, 'вопрос о годе')
+}
+
 /** Текст для ИИ собран — до этого «Скопировать» неактивна. */
 async function askReady() {
   await waitFor(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Скопировать' && !el.disabled)`, 'текст для ИИ')
@@ -437,16 +450,23 @@ async function openPlace(part) {
 
 const LONG_STATION = 'Газпромнефтьавтозаправка'
 
-/** Заправка на АЗС, чьё название — одно длинное слово; второй вид экрана — запись уже есть. */
-async function addLongStation() {
-  const seen = `[...document.querySelectorAll('.stats td')].some((el) => el.textContent.includes(${JSON.stringify(LONG_STATION)}))`
-  if (await run(seen)) return
-  await press('Добавить запись')
-  await fill('station', LONG_STATION)
-  await fill('liters', '40')
-  await fill('price', '1234,56')
-  await press('Сохранить')
-  await waitFor(seen, 'длинное название в «АЗС подешевле»')
+/**
+ * Заправки на АЗС с длинными названиями: обычным, которое должно стоять целым
+ * словом, и длиннее строки; второй вид экрана — записи уже есть. Отбор
+ * «Месяц» — чтобы таблица не терялась над годом журнала.
+ */
+async function addLongStations() {
+  for (const [name, price] of [['Газпромнефть', '59,9'], [LONG_STATION, '1234,56']]) {
+    const seen = `[...document.querySelectorAll('.stats--stations td')].some((el) => el.textContent.trim() === ${JSON.stringify(name)})`
+    if (await run(seen)) continue
+    await press('Добавить запись')
+    await fill('station', name)
+    await fill('liters', '40')
+    await fill('price', price)
+    await press('Сохранить')
+    await waitFor(seen, `«${name}» в «АЗС подешевле»`)
+  }
+  await press('Месяц')
 }
 
 /** Две записи «Нивы» с пробегом нового щитка. */

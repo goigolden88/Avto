@@ -1,5 +1,6 @@
 import { CURRENCY_HINTS, DEFAULT_CURRENCY } from '../modules/prefs/prefs.ts'
 import { fieldLabel, KIND_LABELS, KINDS, TANK_FULL, TANK_MARKS } from '../modules/log/entries.ts'
+import { FAR_AHEAD_YEARS, FAR_BACK_YEARS } from '../modules/log/far.ts'
 import { PERIOD_KINDS, PERIOD_LABELS } from '../modules/log/filter.ts'
 import { FUEL_FIELDS, MISMATCH_PERCENT } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
@@ -53,7 +54,8 @@ const STALE_TEXT = `${PACE_STALE_DAYS} ${plural(PACE_STALE_DAYS, ['дня', 'д�
 const TEST_TEXT = `${TEST_SECONDS} ${plural(TEST_SECONDS, ['секунду', 'секунды', 'секунд'])}`
 /** После «больше» — родительный. */
 const NEARBY_TEXT = `${NEARBY_DAYS} ${plural(NEARBY_DAYS, ['дня', 'дней', 'дней'])}`
-const spanLabel = (span: AskSpan) => ASK_SPANS.find((each) => each.span === span)?.label ?? ''
+const yearsText = (count: number) => `${count} ${plural(count, ['год', 'года', 'лет'])}`
+const spanLabel =(span: AskSpan) => ASK_SPANS.find((each) => each.span === span)?.label ?? ''
 /** Вопросы со своим периодом: «На чём экономить» — «Квартал»… */
 const OWN_SPANS_TEXT = ASK_QUESTIONS.flatMap(({ label, span }) => (span ? [`«${label}» — «${spanLabel(span)}»`] : [])).join(', ')
 
@@ -195,6 +197,12 @@ export function Help() {
           Пробег не сходится с соседними записями машины — под полем предупреждение: с какими и что не войдёт в
           расчёт. Проверьте число и дату; сохранить можно и так, запись останется, как введено. Заменили щиток —
           сохраняйте: на первой записи предупреждение будет, а со следующей отсчёт пойдёт заново.
+        </p>
+        <p>
+          Дата далеко от сегодня — раньше, чем {yearsText(FAR_BACK_YEARS)} назад, или позже, чем через{' '}
+          {yearsText(FAR_AHEAD_YEARS.past)}, — приложение по «Сохранить» переспросит, верный ли год: вдруг опечатка.
+          Поправьте дату или поставьте галочку — сохранить можно и такую. Так же — в поездках, отметках мест и планах; у
+          срока плана вперёд — {yearsText(FAR_AHEAD_YEARS.term)}. Правите старую запись, а дату не трогали — вопроса нет.
         </p>
         <p>
           «{fieldLabel('consumption', 'fuel')}» — с бортового компьютера, по желанию: по чекам расход не считается.

@@ -4,6 +4,7 @@ import {
   buildEntry,
   checkDraft,
   draftOf,
+  entryDates,
   entryDetails,
   KIND_FIELDS,
   KIND_LABELS,
@@ -122,6 +123,25 @@ describe('проверка формы', () => {
     const check = checkDraft(fuel({ liters: '40', price: '55', amount: '2000' }))
     expect(check.errors).toEqual([])
     expect(check.expectedAmount).toBe(2200)
+  })
+})
+
+describe('о каких датах переспросить — Р-46', () => {
+  const dates = { date: '1026-12-15', paidDate: '1026-12-20' }
+
+  it('дата записи — всегда, дата оплаты — только у оплаченного штрафа', () => {
+    const date = { value: '1026-12-15', was: undefined, use: 'past' }
+    expect(entryDates(fuel({ kind: 'wash', paid: true, ...dates }), undefined)).toEqual([date])
+    expect(entryDates(fuel({ kind: 'fine', paid: false, ...dates }), undefined)).toEqual([date])
+    expect(entryDates(fuel({ kind: 'fine', paid: true, ...dates }), undefined)).toEqual([
+      date,
+      { value: '1026-12-20', was: undefined, use: 'past' },
+    ])
+  })
+
+  it('у правки рядом — прежние даты записи', () => {
+    const base = entry('E1', { kind: 'fine', paid: true, ...dates })
+    expect(entryDates(draftOf(base), base).map(({ value, was }) => value === was)).toEqual([true, true])
   })
 })
 

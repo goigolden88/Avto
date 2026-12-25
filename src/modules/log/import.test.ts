@@ -113,6 +113,32 @@ describe('импорт журнала — разбор разделов', () => 
     expect(plan({ fuel: [{ date: '2025-03-01', amount: 2210, liters: 40, price: 55 }] }).notes).toEqual([])
   })
 
+  it('год 1026 — запись грузится, в сводке заметка; у штрафа — и о дате оплаты (Р-46)', () => {
+    const wash = plan({ wash: [{ date: '1026-12-15', amount: 500 }] })
+    expect(entries(wash)[0]).toMatchObject({ date: '1026-12-15', amount: 500 })
+    expect(wash.issues).toEqual([])
+    expect(wash.notes).toEqual([
+      { section: 'wash', title: 'Мойка 1, 15.12.1026', text: 'год 1026 — проверьте, загрузится как есть' },
+    ])
+
+    const fine = plan({ fine: [{ date: '2026-02-20', amount: 500, paidDate: '1026-02-24' }, { date: '2062-02-20', amount: 700, paidDate: '1026-02-24' }] })
+    expect(entries(fine).map((each) => [each.date, each.paidDate])).toEqual([
+      ['2026-02-20', '1026-02-24'],
+      ['2062-02-20', '1026-02-24'],
+    ])
+    expect(fine.notes?.map((each) => each.text)).toEqual([
+      'дата оплаты: год 1026 — проверьте, загрузится как есть',
+      'год 2062 — проверьте, загрузится как есть',
+      'дата оплаты: год 1026 — проверьте, загрузится как есть',
+    ])
+  })
+
+  it('дата двадцатилетней давности — без заметки', () => {
+    const result = plan({ fine: [{ date: '2006-02-20', amount: 500, paidDate: '2006-02-24' }] })
+    expect(entries(result)).toHaveLength(1)
+    expect(result.notes).toEqual([])
+  })
+
   it('валюта заметки — из настроек (Р-17)', () => {
     const data = base({ prefs: [{ id: 'prefs:main', updatedAt: at, currency: 'zł' }] })
     const result = plan({ fuel: [{ date: '2025-03-01', amount: 200, liters: 40, price: 55 }] }, data)
