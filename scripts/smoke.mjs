@@ -669,7 +669,13 @@ async function scenario() {
   const tabs = await tabsText()
   check('пустая база: внизу две вкладки — «Главная» и «Планы» (Р-28, Р-38)', tabs === TWO_TABS, tabs)
   check('свежей установке «Что нового» не показано', !has(start, 'Что нового'))
-  const database = await run(DATABASES)
+  // Общие базы открываются следом за своей, не вместе с первым экраном: на занятой
+  // машине GitHub `nearby` ещё не было (прогон 25.12).
+  let database = await run(DATABASES)
+  for (let tries = 0; tries < 50 && database !== 'avto, family, nearby'; tries += 1) {
+    await sleep(100)
+    database = await run(DATABASES)
+  }
   check(
     'база данных называется avto, рядом — общие базы семьи family и nearby (Р-01, Я-35, Я-58 «FamilyCore»)',
     database === 'avto, family, nearby',
