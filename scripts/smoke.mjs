@@ -28,7 +28,7 @@
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
  * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
- * удалённое» (#67), «Рядом» (#82). Проверки прибавляются вместе с экранами.
+ * удалённое» (#67), «Рядом» (#82), далёкий год (#89). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -2616,7 +2616,7 @@ async function importScenario() {
  * записей в базе. Первые два ловят флаг `useOnce`, третье — неактивную кнопку
  * и постоянный номер новой записи. Сбой записи — кнопка снова доступна,
  * введённое на месте, повтор второй записи не заводит. Своё — точки «Гараж»
- * и «Дача», машины «Нива» и «Ока»; сценарий последний, за собой не убирает.
+ * и «Дача», машины «Нива» и «Ока»; за собой не убирает — записи нужны дальше.
  */
 async function doubleTapScenario() {
   const tap = async (label, wait = 500) => {
@@ -2825,6 +2825,161 @@ async function doubleTapScenario() {
   await act(`set(field('amount'), '777')`)
   await sleep(200)
   await once('запись журнала — одна', 'entries', submitOf('amount'))
+}
+
+/**
+ * Далёкий год (#89, Р-46): 1026 вместо 2026 — «Сохранить» спрашивает и не
+ * пишет, сколько ни нажимай; год поправлен или отмечена галочка — пишет.
+ * Записи журнала — полным путём, у остальных форм — что вопрос есть, а база не
+ * тронута. Точки, место, маршрут и план — от двойного тапа, поэтому после него.
+ */
+async function farYearScenario() {
+  const FAR = '1026-12-15'
+  const ASK = '15.12.1026 — год верный?'
+  const AGREE = 'Да, 1026 год'
+  const tap = async (label, wait = 500) => {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(wait)
+  }
+  const type = async (name, value) => {
+    await act(`set(field('${name}'), '${value}')`)
+    await sleep(200)
+  }
+  /** Хранилище целиком, с метками удаления, — мимо экрана. */
+  const rows = (store) =>
+    run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const all = open.result.transaction('${store}').objectStore('${store}').getAll()
+        all.onsuccess = () => { open.result.close(); done(all.result) }
+      }
+    })`)
+  const submitOf = (name) => `field('${name}').closest('form').querySelector('[type="submit"]')`
+  const save = async (name, wait = 700) => {
+    await act(`${submitOf(name)}.click()`)
+    await sleep(wait)
+  }
+  /** Вопрос на экране: текст, отмечена ли галочка. Нет его — null. */
+  const question = () =>
+    run(`(() => {
+      const box = document.querySelector('[name="far-year"]')
+      return box && { text: box.closest('.confirm').innerText.replace(/\\s+/g, ' '), agreed: box.checked }
+    })()`)
+  const asks = (seen) => has(seen?.text, ASK) && has(seen?.text, AGREE)
+  const agree = async () => {
+    await act(`field('far-year').click()`)
+    await sleep(200)
+  }
+  /** Два нажатия подряд и третье после перерисовки: вопрос есть, форма открыта, хранилище прежнее. */
+  const refuses = async (what, store, name) => {
+    const before = JSON.stringify(await rows(store))
+    await act(`const button = ${submitOf(name)}; button.click(); button.click()`)
+    await sleep(500)
+    await act(`${submitOf(name)}?.click()`)
+    await sleep(500)
+    const seen = await question()
+    const kept = JSON.stringify(await rows(store)) === before
+    const opened = await run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+    check(`${what}, 1026 год: нажатия «Сохранить» — вопрос, форма открыта, база не тронута`, asks(seen) && seen.agreed === false && kept && opened === FAR, `${seen?.text}; ${kept ? 'прежняя' : 'изменилась'}`)
+  }
+
+  await go('/')
+  await waitFor(HOME_READY, 'журнал перед далёким годом')
+  const today = await run(`(() => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((each) => String(each).padStart(2, '0')).join('-') })()`)
+  const newWash = async (amount, date) => {
+    await tap('Добавить запись')
+    await tap('Мойка', 200)
+    await type('amount', amount)
+    await type('date', date)
+  }
+  const washes = async (amount) => (await rows('entries')).filter((each) => each.amount === amount)
+
+  // ─ Сначала другие ошибки; потом вопрос; год поправлен — вопроса нет.
+  await newWash('', FAR)
+  await save('date')
+  check('нет суммы и год 1026 — сначала о сумме', has(await screen(), 'Укажите сумму') && (await question()) === null)
+  await type('amount', '611')
+  await refuses('мойка', 'entries', 'date')
+  await type('date', today)
+  check('год поправлен — вопрос ушёл', (await question()) === null)
+  await save('date')
+  const fixed = await washes(611)
+  check('поправленная мойка сохранилась без вопроса', fixed.length === 1 && fixed[0].date === today && (await question()) === null, JSON.stringify(fixed))
+
+  // ─ Галочка — на эту дату: сменили на другую далёкую — спрошено снова.
+  await newWash('612', '1027-12-15')
+  await save('date')
+  await agree()
+  await type('date', FAR)
+  check('пока год набирают, вопроса нет — до «Сохранить»', (await question()) === null)
+  await refuses('мойка с галочкой на другой год', 'entries', 'date')
+  await agree()
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const narrow = await run(`(() => {
+    const row = field('far-year').closest('label')
+    const parts = [row.closest('.confirm'), ...row.closest('.confirm').querySelectorAll('*')]
+    const page = document.documentElement
+    const inside = parts.every((el) => { const box = el.getBoundingClientRect(); return box.left >= 0 && box.right <= page.clientWidth && el.scrollWidth <= Math.max(el.clientWidth, Math.ceil(box.width)) })
+    return { inside, checked: field('far-year').checked, height: row.getBoundingClientRect().height, sideways: page.scrollWidth - page.clientWidth }
+    function field(name) { return document.querySelector('[name="' + name + '"]') }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check('вопрос с галочкой на 320 px: целиком, строка от 44 px, прокрутки вбок нет', narrow?.inside === true && narrow.checked === true && narrow.height >= 44 && narrow.sideways <= 0, JSON.stringify(narrow))
+  await save('date')
+  const old = await washes(612)
+  check('с галочкой мойка сохранилась как есть — 1026 годом', old.length === 1 && old[0].date === FAR, JSON.stringify(old))
+
+  // ─ Правка: дату не трогали — вопроса нет.
+  await act(`[...document.querySelectorAll('.entry')].find((el) => /(^|\\D)612\\D/.test(el.textContent)).click()`)
+  await sleep(500)
+  await type('amount', '613')
+  await save('date')
+  const edited = await washes(613)
+  check('правка суммы у записи 1026 года — без вопроса', edited.length === 1 && edited[0].id === old[0]?.id && edited[0].date === FAR && (await question()) === null, JSON.stringify(edited))
+
+  // ─ Оплаченный штраф: сомнительны обе даты — обе в вопросе.
+  await tap('Добавить запись')
+  await tap('Штраф', 200)
+  await type('amount', '614')
+  await type('date', FAR)
+  await act(`field('paid').click()`)
+  await sleep(200)
+  await type('paidDate', '2062-12-20')
+  await save('date')
+  const both = await question()
+  check('штраф с двумя далёкими датами — в вопросе обе', has(both?.text, '15.12.1026 и 20.12.2062 — годы верные?') && has(both?.text, 'Да, 1026 и 2062 годы') && (await washes(614)).length === 0, both?.text)
+  await tap('Отмена')
+
+  // ─ План и «Без траты».
+  await go('/plans')
+  await waitFor(`document.querySelector('.plans .plans__add') !== null`, 'вкладка «Планы»')
+  await tap('Добавить план')
+  await type('plan-what', 'опечатка в годе')
+  await tap('К дате', 200)
+  await type('plan-date', FAR)
+  await refuses('план', 'plans', 'plan-date')
+  await tap('Отмена')
+  await act(`[...document.querySelector('.plan').querySelectorAll('button')].find((el) => el.textContent.trim() === 'Сделано').click()`)
+  await sleep(500)
+  await type('done-date', FAR)
+  await refuses('«Без траты»', 'plans', 'done-date')
+
+  // ─ Поездка и отметка места.
+  await go('/routes')
+  await waitFor(`document.querySelector('.pair__route') !== null`, 'вкладка «Маршруты»')
+  await tap('Вписать поездку')
+  await type('trip-start', '07:20')
+  await type('trip-minutes', '41')
+  await type('trip-date', FAR)
+  await refuses('поездка', 'trips', 'trip-date')
+  await go('/routes/parkings')
+  await waitFor(`document.querySelector('.parkings .parking') !== null`, 'экран мест')
+  await tap('Отметить')
+  await tap('сразу', 200)
+  await type('visit-date', FAR)
+  await refuses('отметка места', 'parkingVisits', 'visit-date')
 }
 
 /**
@@ -3159,6 +3314,42 @@ async function journalScenario() {
   await send('Emulation.clearDeviceMetricsOverride')
   await sleep(300)
   check('АЗС подешевле на ширине 320: длинное название переносится, прокрутки вбок нет', longName?.inside === true && longName.sideways <= 0, JSON.stringify(longName))
+
+  // Обычное название (#89) — целым словом: на 320 px число заправок строкой ниже, от 24rem — таблица.
+  await rename('Газпромнефть')
+  const stationRow = async (width) => {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 2, mobile: true })
+    await sleep(400)
+    const seen = await run(`(() => {
+      const row = [...document.querySelectorAll('.stats tr')].find((el) => el.cells[0]?.textContent.trim() === 'Газпромнефть')
+      if (!row) return null
+      const boxes = [...row.cells].map((el) => {
+        const text = document.createRange()
+        text.selectNodeContents(el)
+        return [...text.getClientRects()]
+      })
+      const [name, count, price] = boxes
+      return {
+        lines: new Set(name.map((box) => box.top)).size,
+        countBelow: count[0].top >= name[0].bottom && Math.abs(count[0].left - name[0].left) < 1,
+        priceBeside: price[0].top < name[0].bottom && price[0].left >= name[0].right,
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })()`)
+    await send('Emulation.clearDeviceMetricsOverride')
+    await sleep(300)
+    return seen
+  }
+  for (const width of [320, 360]) {
+    const seen = await stationRow(width)
+    check(
+      `АЗС подешевле на ширине ${width}: «Газпромнефть» в одну строку, число заправок под ним, цена справа`,
+      seen?.lines === 1 && seen.countBelow && seen.priceBeside && seen.sideways <= 0,
+      JSON.stringify(seen),
+    )
+  }
+  const asTable = await stationRow(390)
+  check('АЗС подешевле от 24rem — таблица: число заправок в той же строке', asTable?.lines === 1 && !asTable.countBelow && asTable.priceBeside, JSON.stringify(asTable))
   await rename('Газпром')
 
   // Лишний ноль в пробеге (Р-32): пометка под записью и в «Итогах», километры
@@ -3936,7 +4127,7 @@ const PARTS = {
   plans: [seedJournal, plansScenario],
   launch: [seedJournal, launchScenario, importScenario],
   // Копии нужны записи во всех хранилищах — их заводит двойной тап.
-  taps: [seedJournal, doubleTapScenario, backupScenario],
+  taps: [seedJournal, doubleTapScenario, farYearScenario, backupScenario],
 }
 
 // Собираем сами, а не полагаемся на dist от прошлого раза: прогон, который

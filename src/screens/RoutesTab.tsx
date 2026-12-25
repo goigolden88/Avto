@@ -50,6 +50,7 @@ import { Fold } from '../shared/ui/Fold.tsx'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { useNow, useRoutes, useTimer, type RoutesData } from './useRoutes.ts'
+import { useYearAsk } from './useYearAsk.tsx'
 
 /** Что открыто вместо вкладки: форма точки, маршрута или поездки. `id` / `base` нет — новая. */
 type Mode =
@@ -857,6 +858,7 @@ function TripForm({
   const { busy, once } = useOnce()
   const [newId] = useState(ulid)
   const result = buildTrip(draft, base, newId, nowIso())
+  const year = useYearAsk(result.ok ? [{ value: draft.date, was: base?.date, use: 'past' }] : [])
   const names = pointNames(data.points)
 
   const routes = pairsOf(data.routes, data.points)
@@ -893,7 +895,7 @@ function TripForm({
       onSubmit={(event) => {
         event.preventDefault()
         setTried(true)
-        if (result.ok) void run(() => db.put('trips', result.trip))
+        if (result.ok && year.passes()) void run(() => db.put('trips', result.trip))
       }}
     >
       <h2 className="entry-form__title">{base ? `Поездка · ${SOURCE_LABELS[base.source] ?? base.source}` : 'Поездка вручную'}</h2>
@@ -940,6 +942,7 @@ function TripForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      {!asking && year.question}
 
       {asking && base ? (
         <div className="panel confirm">

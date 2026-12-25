@@ -54,8 +54,8 @@ const VIEW_NAMES = { open: 'как открылся', unfolded: 'всё раск
  * `prepare` — что нажать после открытия, в обоих видах. `empty` — экран новой
  * установки, снимается до входа в демо. `last` — меняет то, что помнит
  * устройство (идёт замер, новая запись в демо): снимается последним.
- * `openOnly` — только «как открылся»: стоит на «Ниве», а к раскрытым видам
- * `newdash` уже сменил ей щиток и `deleted` удалил её.
+ * `openOnly` — только «как открылся»: раскрывать нечего, а у экрана на «Ниве»
+ * к раскрытым видам `newdash` уже сменил ей щиток и `deleted` удалил её.
  */
 const SCREENS = [
   { name: 'empty-home', path: '/', title: 'Авто', empty: true },
@@ -77,6 +77,9 @@ const SCREENS = [
   { name: 'allyear', path: '/', title: 'Авто', prepare: () => openYear('Все машины') },
   { name: 'fuel', path: '/', title: 'Авто', prepare: () => press('Добавить запись') },
   { name: 'fine', path: '/', title: 'Авто', prepare: openFine },
+  // Далёкий год (Р-46): вопрос с галочкой — с одной датой и с двумя.
+  { name: 'yearask', path: '/', title: 'Авто', prepare: () => askYear(['date']), openOnly: true },
+  { name: 'yeartwo', path: '/', title: 'Авто', prepare: () => askYear(['date', 'paidDate']), openOnly: true },
   { name: 'routes', path: '/routes', title: 'Маршруты' },
   { name: 'pair', path: '/routes', title: 'Маршруты', prepare: () => tapFirst('.pair__head') },
   { name: 'routeform', path: '/routes', title: 'Маршруты', prepare: () => press('Добавить маршрут') },
@@ -337,6 +340,16 @@ async function openFine() {
   await press('Добавить запись')
   await press('Штраф')
   await tapFirst('input[name="paid"]')
+}
+
+/** Оплаченный штраф с опечаткой в годе у названных дат: «Сохранить» спрашивает и не пишет. */
+async function askYear(names) {
+  await openFine()
+  await fill('amount', '500')
+  const typos = ['1026-10-15', '2062-10-20']
+  for (const [i, name] of names.entries()) await fill(name, typos[i])
+  await press('Сохранить')
+  await waitFor(`document.querySelector('[name="far-year"]')`, 'вопрос о годе')
 }
 
 /** Текст для ИИ собран — до этого «Скопировать» неактивна. */

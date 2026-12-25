@@ -13,7 +13,8 @@
 
 import type { Entry, EntryKind } from '../../app/model.ts'
 import { isDateStr } from '../../shared/core/dates.ts'
-import { fuelMissingText, solveFuel, type FuelField } from './fuel.ts'
+import type { FormDate } from './far.ts'
+import { fuelMissingText,solveFuel, type FuelField } from './fuel.ts'
 import { formatMoney, formatNumber, numberInput, parseNumber } from './numbers.ts'
 import { conflictOf, conflictText, parseOdometer } from './odometer.ts'
 
@@ -354,7 +355,17 @@ export function odometerWarning(draft: EntryDraft, id: string, entries: readonly
   return conflict ? conflictText(conflict, day) : ''
 }
 
-export type EntryResult = { ok: true; entry: Entry } | { ok: false; errors: string[] }
+/**
+ * Даты формы, о годе которых стоит переспросить (Р-46): дата записи и, только
+ * у оплаченного штрафа, дата оплаты.
+ */
+export function entryDates(draft: EntryDraft, base: Entry | undefined): FormDate[] {
+  const dates: FormDate[] = [{ value: draft.date, was: base?.date, use: 'past' }]
+  if (draft.kind === 'fine' && draft.paid) dates.push({ value: draft.paidDate, was: base?.paidDate, use: 'past' })
+  return dates
+}
+
+export type EntryResult ={ ok: true; entry: Entry } | { ok: false; errors: string[] }
 
 /**
  * Запись из черновика. `base` — прежняя запись при правке: её `id` и поля,

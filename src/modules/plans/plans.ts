@@ -35,6 +35,7 @@ import {
 } from '../../shared/core/dates.ts'
 import { activeCars, MISSING_CAR } from '../log/cars.ts'
 import { KIND_LABELS, newDraft, withKind, type EntryDraft } from '../log/entries.ts'
+import type { FormDate } from '../log/far.ts'
 import { formatNumber, numberInput, parseNumber } from '../log/numbers.ts'
 import { parseOdometer, readingDay } from '../log/odometer.ts'
 import { dayOfKm, kmAt, PACE_WHY, paceText, type Mileage } from '../log/pace.ts'
@@ -174,6 +175,14 @@ export function buildPlan(draft: PlanDraft, base: Plan | undefined, id: string, 
   const note = draft.note.trim()
   if (note) plan.note = note
   return { ok: true, plan }
+}
+
+/** Даты формы, о годе которых стоит переспросить (Р-46), — только поля выбранного срока. */
+export function planDates(draft: PlanDraft, base: Plan | undefined): FormDate[] {
+  if (draft.term === 'none') return []
+  const dates: FormDate[] = [{ value: draft.date, was: base?.date, use: 'term' }]
+  if (draft.term === 'range') dates.push({ value: draft.until, was: base?.until, use: 'term' })
+  return dates
 }
 
 // ─── Срок ──────────────────────────────────────────────────────────────────

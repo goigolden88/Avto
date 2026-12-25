@@ -23,6 +23,7 @@ import {
   newPlanDraft,
   odometerText,
   planCarOptions,
+  planDates,
   planDraftOf,
   plansAhead,
   planState,
@@ -44,6 +45,7 @@ import { useToday } from '../shared/ui/useToday.ts'
 import { EntryForm } from './EntryForm.tsx'
 import { useLog, useMainCar, type LogData } from './useLog.ts'
 import { usePlans } from './usePlans.ts'
+import { useYearAsk } from './useYearAsk.tsx'
 
 /**
  * Что открыто вместо списка: форма плана (`id` нет — новый) или запись «Ремонт»
@@ -246,11 +248,12 @@ function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<un
   const [date, setDate] = useState(today)
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
+  const year = useYearAsk(doneDayError(date, today()) ? [] : [{ value: date, use: 'past' }])
 
   async function save() {
     const wrong = doneDayError(date, today())
     setError(wrong)
-    if (wrong) return
+    if (wrong || !year.passes()) return
     try {
       await once(async () => {
         await onSave(date)
@@ -274,6 +277,7 @@ function WithoutEntry({ onSave, onDone }: { onSave: (date: string) => Promise<un
         <input type="date" name="done-date" value={date} onChange={(event) => setDate(event.target.value)} />
       </label>
       {error && <p className="error">{error}</p>}
+      {year.question}
       <div className="form__actions row--wrap">
         <button type="submit" className="btn" disabled={busy}>
           Без траты
@@ -349,6 +353,7 @@ function PlanForm({
   const { draft } = mode
   const base = mode.id === null ? undefined : plans.find((plan) => plan.id === mode.id)
   const result = buildPlan(draft, base, newId, nowIso())
+  const year = useYearAsk(result.ok ? planDates(draft, base) : [])
 
   async function run(work: () => Promise<unknown>) {
     setError('')
@@ -377,7 +382,7 @@ function PlanForm({
       onSubmit={(event) => {
         event.preventDefault()
         setTried(true)
-        if (result.ok) void run(() => db.put('plans', result.plan))
+        if (result.ok && year.passes()) void run(() => db.put('plans', result.plan))
       }}
     >
       <h2 className="entry-form__title">{base ? 'План' : 'Новый план'}</h2>
@@ -465,6 +470,7 @@ function PlanForm({
 
       {tried && !result.ok && <Errors list={result.errors} />}
       {error && <p className="error">{error}</p>}
+      {asking === null && year.question}
 
       {asking === 'reopen' && base?.doneDate !== undefined ? (
         <div className="panel confirm">

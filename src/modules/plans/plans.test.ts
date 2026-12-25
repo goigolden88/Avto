@@ -33,6 +33,7 @@ import {
   odometerDate,
   odometerText,
   planCarOptions,
+  planDates,
   planDraftOf,
   plansAhead,
   planState,
@@ -104,6 +105,18 @@ describe('форма плана', () => {
     const result = buildPlan(draft({ term: 'none', date: '2026-11-01', until: '2026-12-01' }), undefined, 'p-1', at)
     expect(result.ok && result.plan.date).toBeUndefined()
     expect(result.ok && result.plan.until).toBeUndefined()
+  })
+
+  it('о годе спрашивают только у полей выбранного срока (Р-46)', () => {
+    const fields = { date: '1026-11-01', until: '1026-12-01' }
+    const from = { value: '1026-11-01', was: undefined, use: 'term' }
+    expect(planDates(draft({ term: 'none', ...fields }), undefined)).toEqual([])
+    expect(planDates(draft({ term: 'date', ...fields }), undefined)).toEqual([from])
+    expect(planDates(draft({ term: 'every', ...fields }), undefined)).toEqual([from])
+    expect(planDates(draft({ term: 'range', ...fields }), plan('p-1', { date: '1026-11-01' }))).toEqual([
+      { value: '1026-11-01', was: '1026-11-01', use: 'term' },
+      { value: '1026-12-01', was: undefined, use: 'term' },
+    ])
   })
 
   it('ориентир по пробегу — число с пробелами и запятой; текст и минус — нет', () => {

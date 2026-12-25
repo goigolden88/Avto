@@ -502,6 +502,56 @@
   }
 }
 
+/* АЗС подешевле: на узком телефоне названию рядом с двумя столбцами тесно —
+   «Газпромнефть» рвалась посреди слова. Число заправок уходит строкой под
+   название. От 24rem — обычная таблица. */
+.stats--stations,
+.stats--stations tbody {
+  display: block;
+}
+
+.stats--stations tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.stats--stations td {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.stats--stations td:nth-child(2) {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+@media (min-width: 24rem) {
+  .stats--stations {
+    display: table;
+  }
+
+  .stats--stations tbody {
+    display: table-row-group;
+  }
+
+  .stats--stations tr {
+    display: table-row;
+  }
+
+  .stats--stations td {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stats--stations td:nth-child(2) {
+    padding: 8px 0 8px 8px;
+    text-align: right;
+  }
+}
+
 /* ─── Узкий экран ─────────────────────────────────────────────────────────── */
 
 /* Слово длиннее строки рвётся, остальные переносятся целиком. */
