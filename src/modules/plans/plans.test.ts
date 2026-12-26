@@ -51,6 +51,7 @@ import {
   termText,
   UNTIL_BEFORE,
   WHAT_MISSING,
+  whenOf,
   type PlanDraft,
 } from './plans.ts'
 
@@ -792,6 +793,13 @@ describe('«Сделано»', () => {
     it('конец месяца — последний день', () => {
       const late = entry('e-1', { kind: 'repair', date: '2026-08-31' })
       expect(nextPlan(regular, late, 'p-2', at)?.date).toBe('2027-02-28')
+    })
+
+    it('год с опечаткой, 0202, — срок настоящей датой, четырьмя знаками', () => {
+      const typo = entry('e-1', { kind: 'repair', date: '0202-12-15' })
+      const next = nextPlan(regular, typo, 'p-2', at)
+      expect(next?.date).toBe('0203-06-15')
+      expect(next && whenOf(next, undefined)).toEqual({ date: '0203-06-15', about: false })
     })
 
     it('без заметки — заметки нет', () => {
