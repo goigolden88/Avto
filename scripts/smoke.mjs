@@ -28,7 +28,7 @@
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
  * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
- * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96), правка в двух окнах (#97). Проверки прибавляются вместе с экранами.
+ * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96), правка в двух окнах (#97), пауза машины (#101). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -2492,6 +2492,226 @@ async function plansScenario() {
 }
 
 /**
+ * Пауза машины (#101, Р-50): поставить — отказы словами, вопрос о годе и о
+ * набранном, строка в списке; на «Планах» и «Главной» ориентир молчит, срок
+ * работает; название и архив паузу не теряют; снять — темп без дней стоянки;
+ * прошлая пауза — правка и удаление. Машина своя, «Зимняя», с показаниями сто,
+ * восемьдесят и шестьдесят дней назад: пишется мимо экрана.
+ */
+async function pauseScenario() {
+  const CAR = '01JABCDEFGHJKMNPQRSTVWX901'
+  const REASON = 'в гараже у родителей до весны, потому что шины летние, а электроаккумуляторная станция снята'
+  const tap = async (label, wait = 500) => {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(wait)
+  }
+  const type = async (name, value) => {
+    await act(`set(field('${name}'), ${JSON.stringify(value)})`)
+    await sleep(200)
+  }
+  const value = (name) => run(`document.querySelector('[name="${name}"]')?.value ?? null`)
+  const button = (label) => run(`[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === ${JSON.stringify(label)})`)
+  const asked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
+  const dayInPage = (offset) =>
+    run(`(() => { const d = new Date(); d.setDate(d.getDate() + ${offset}); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') })()`)
+  const shown = (date) => date.split('-').reverse().join('.')
+  const inBase = () =>
+    run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const get = open.result.transaction('cars').objectStore('cars').get('${CAR}')
+        get.onsuccess = () => { open.result.close(); done(get.result) }
+      }
+    })`)
+  const planText = async (what) =>
+    plainSpaces(await run(`[...document.querySelectorAll('.plan')].find((el) => el.textContent.includes(${JSON.stringify(what)}))?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  const rowText = async () =>
+    plainSpaces(await run(`[...document.querySelectorAll('.car')].find((el) => el.querySelector('.car__name')?.textContent.startsWith('Зимняя'))?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  const homeLine = async () => {
+    await go('/')
+    await waitFor(HOME_READY, 'журнал с машиной на паузе')
+    await sleep(500)
+    return plainSpaces(await run(`document.querySelector('.plans-line')?.innerText ?? ''`))
+  }
+  const openPlans = async () => {
+    await go('/plans')
+    await waitFor(`document.querySelector('.plan') !== null`, '«Планы» с машиной на паузе')
+  }
+  const openCar = async () => {
+    await go('/settings')
+    await waitFor(`[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Машины')`, 'настройки')
+    await unfold('Машины')
+    await waitFor(`[...document.querySelectorAll('.car')].some((el) => el.textContent.includes('Зимняя'))`, 'машина «Зимняя» в списке')
+  }
+  const pick = async (text) => {
+    await act(`[...document.querySelectorAll('.car')].find((el) => el.textContent.includes(${JSON.stringify(text)})).click()`)
+    await sleep(500)
+  }
+  /** Блок «Машины» целиком в окне: кнопки и поля от 44 px, прокрутки вбок нет. */
+  const fits = async (what) => {
+    for (const width of [320, 360, 390, 768, 1280]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: width < 768 })
+      await sleep(300)
+      const wrong = await run(`(() => {
+        const page = document.documentElement
+        const fold = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Машины').closest('section')
+        return [...fold.querySelectorAll('.car, .car *, .form *, .form')].filter((el) => {
+          if (el.offsetParent === null) return false
+          const box = el.getBoundingClientRect()
+          return (/^(BUTTON|INPUT)$/.test(el.tagName) && box.height < 44) || box.left < 0 || box.right > page.clientWidth ||
+            (el.tagName !== 'INPUT' && el.scrollWidth > Math.max(el.clientWidth, Math.ceil(box.width)))
+        }).map((el) => el.name || el.textContent.trim().slice(0, 40))
+          .concat(page.scrollWidth > page.clientWidth ? ['прокрутка вбок'] : []).join(', ')
+      })()`)
+      check(`${what} на ширине ${width}: от 44 px, целиком, без прокрутки вбок`, wrong === '', String(wrong))
+    }
+    await send('Emulation.clearDeviceMetricsOverride')
+    await sleep(300)
+  }
+
+  const [today, yesterday, tomorrow, start, term] = [await dayInPage(0), await dayInPage(-1), await dayInPage(1), await dayInPage(-50), await dayInPage(12)]
+  const readings = [[await dayInPage(-100), 10000], [await dayInPage(-80), 10800], [await dayInPage(-60), 11600]]
+  await run(`new Promise((done, fail) => {
+    const open = indexedDB.open('avto')
+    open.onsuccess = () => {
+      const base = open.result
+      const updatedAt = new Date().toISOString()
+      const tx = base.transaction(['cars', 'entries', 'plans'], 'readwrite')
+      tx.objectStore('cars').put({ id: '${CAR}', updatedAt, name: 'Зимняя', fuel: '95' })
+      const readings = ${JSON.stringify(readings)}
+      readings.forEach(([date, odometer], i) =>
+        tx.objectStore('entries').put({ id: '01JABCDEFGHJKMNPQRSTVWX91' + i, updatedAt, carId: '${CAR}', kind: 'wash', date, amount: 100, odometer }))
+      const plans = [{ what: 'масло зимней', odometer: 11500 }, { what: 'свечи зимней', odometer: 13000 }, { what: 'ОСАГО зимней', date: '${term}' }]
+      // Планы прежнего сценария — прочь: в строках «Главной» нужны только свои.
+      tx.objectStore('plans').getAll().onsuccess = (event) => {
+        for (const old of event.target.result) tx.objectStore('plans').put({ ...old, updatedAt, deleted: true })
+        plans.forEach((plan, i) => tx.objectStore('plans').put({ id: '01JABCDEFGHJKMNPQRSTVWX92' + i, updatedAt, carId: '${CAR}', ...plan }))
+      }
+      tx.oncomplete = () => { base.close(); done(true) }
+      tx.onerror = () => { base.close(); fail(tx.error) }
+    }
+  })`)
+  await reload('true', 'приложение с машиной «Зимняя»')
+
+  // ─ До паузы: пробег дошёл — «пора», последний давно — «впишите свежий».
+  const before = await homeLine()
+  await openPlans()
+  const [oilBefore, plugsBefore] = [await planText('масло зимней'), await planText('свечи зимней')]
+  check(
+    'до паузы: «пора по пробегу» и «впишите свежий»',
+    has(before, 'Планы: пора — 1') && has(oilBefore, 'пора по пробегу') && has(plugsBefore, 'последний пробег давно — впишите свежий'),
+    `${before.replace(/\n/g, ' / ')}; ${plugsBefore}`,
+  )
+
+  // ─ Поставить: подставлено, отказы словами, год и набранное — вопросом.
+  await openCar()
+  await pick('Зимняя')
+  await tap('Поставить на паузу')
+  check('форма паузы: «С» — сегодня, «По» и причина пусты', (await value('pause-from')) === today && (await value('pause-to')) === '' && (await value('pause-why')) === '')
+  const refuses = async (what, fields, words) => {
+    for (const [name, text] of Object.entries(fields)) await type(name, text)
+    await tap('Сохранить')
+    check(`${what} — не сохраняется, и сказано почему`, has(await screen(), words) && (await inBase()).pauses === undefined, line(await screen(), words.slice(0, 12)))
+  }
+  await refuses('«С» завтра', { 'pause-from': tomorrow }, '«С» — сегодня или раньше')
+  await refuses('«С» пусто', { 'pause-from': '' }, 'Укажите, с какого дня машина стоит')
+  await refuses('«По» раньше «С»', { 'pause-from': today, 'pause-to': yesterday }, '«По» раньше, чем «С»')
+  await refuses('1026 год', { 'pause-from': '1026-11-01', 'pause-to': '' }, '01.11.1026 — год верный?')
+  await type('pause-from', start)
+  await type('pause-why', REASON)
+  await run('history.back()')
+  await sleep(700)
+  const leaving = await asked()
+  await tap('Остаться')
+  await pick('Солярис 2')
+  const switching = await asked()
+  await tap('Остаться')
+  check('пауза набрана: «Назад» и другая машина — вопрос, набранное на месте', leaving === true && switching === true && (await value('pause-from')) === start && (await value('pause-why')) === REASON)
+  await fits('форма паузы')
+  await tap('Сохранить', 900)
+  const saved = await inBase()
+  check(
+    'пауза записана в машину, в списке — с какого дня и почему',
+    JSON.stringify(saved.pauses) === JSON.stringify([{ from: start, why: REASON }]) && has(await rowText(), `на паузе с ${shown(start)} · ${REASON}`),
+    `${JSON.stringify(saved.pauses)}; ${await rowText()}`,
+  )
+  await fits('список с длинной причиной')
+
+  // ─ На паузе: ориентир молчит, срок — как раньше.
+  const during = await homeLine()
+  check(
+    '«Главная» на паузе: «пора» и «Проверьте одометр» нет, ОСАГО в «Что впереди»',
+    !has(during, 'пора') && !has(during, 'Проверьте одометр') && has(during, 'ОСАГО зимней — через 12 дней') && !has(during, 'свечи'),
+    during.replace(/\n/g, ' / '),
+  )
+  await openPlans()
+  const [oil, plugs] = [await planText('масло зимней'), await planText('свечи зимней')]
+  const quiet = (text) => has(text, 'машина на паузе с') && has(text, 'сейчас 11 600 км') && !has(text, 'впишите свежий') && !has(text, 'пора') && !has(text, 'примерно')
+  check('«Планы» на паузе: пробег с днём и «машина на паузе», без просьб и «пора»', quiet(oil) && quiet(plugs), `${oil}; ${plugs}`)
+
+  // ─ Название и архив паузу не теряют.
+  await openCar()
+  await pick('Зимняя')
+  check('у машины на паузе — «Снять паузу», а не «Поставить»', (await button('Снять паузу')) && !(await button('Поставить на паузу')))
+  await fits('форма машины с паузой')
+  await type('car-name', 'Зимняя 2')
+  await tap('Сохранить', 900)
+  await pick('Зимняя 2')
+  await tap('В архив', 900)
+  await pick('Зимняя 2')
+  const archivedOffer = await button('Поставить на паузу')
+  await tap('Вернуть из архива', 900)
+  const kept = await inBase()
+  check('название, «В архив» и обратно — пауза на месте', kept.name === 'Зимняя 2' && !kept.archived && archivedOffer === false && JSON.stringify(kept.pauses) === JSON.stringify(saved.pauses), JSON.stringify(kept))
+
+  // ─ Снять: последний день — вчера, темп без дней стоянки, свежего не просят.
+  await pick('Зимняя 2')
+  await tap('Снять паузу', 900)
+  const lifted = await inBase()
+  check('«Снять паузу» — последний день стоянки вчера, в списке машина обычная', lifted.pauses?.length === 1 && lifted.pauses[0].to === yesterday && !has(await rowText(), 'на паузе'), `${JSON.stringify(lifted.pauses)}; ${await rowText()}`)
+  const after = await homeLine()
+  await openPlans()
+  const [oilAfter, plugsAfter] = [await planText('масло зимней'), await planText('свечи зимней')]
+  check(
+    'после паузы: «пора по пробегу» вернулась, у свечей — дата по темпу 40 км в день, а не «впишите свежий»',
+    has(after, 'Планы: пора — 1') && has(oilAfter, 'пора по пробегу') && has(plugsAfter, 'сейчас около 12 000 км') && has(plugsAfter, '40 км в день') && !has(plugsAfter, 'впишите свежий'),
+    `${after.replace(/\n/g, ' / ')}; ${plugsAfter}`,
+  )
+
+  // ─ Начата сегодня и снята — её не было; пересечение названо; прошлая удаляется с вопросом.
+  await openCar()
+  await pick('Зимняя 2')
+  await tap('Поставить на паузу')
+  await type('pause-from', yesterday)
+  await tap('Сохранить')
+  check('дни пересекаются с прошлой — сказано с какой', has(await screen(), `Дни пересекаются с другой паузой этой машины — с ${shown(start)} по ${shown(yesterday)}`) && (await inBase()).pauses.length === 1, line(await screen(), 'пересекаются'))
+  await type('pause-from', today)
+  await tap('Сохранить', 900)
+  const again = (await inBase()).pauses.length
+  await pick('Зимняя 2')
+  await tap('Снять паузу', 900)
+  check('пауза, начатая сегодня, снята — убрана совсем', again === 2 && JSON.stringify((await inBase()).pauses) === JSON.stringify(lifted.pauses), JSON.stringify((await inBase()).pauses))
+  await pick('Зимняя 2')
+  await act(`document.querySelector('.car__pause').click()`)
+  await sleep(500)
+  await type('pause-why', 'ремонт')
+  await tap('Сохранить', 900)
+  check('прошлая пауза поправлена — дни прежние', JSON.stringify((await inBase()).pauses) === JSON.stringify([{ from: start, to: yesterday, why: 'ремонт' }]), JSON.stringify((await inBase()).pauses))
+  await pick('Зимняя 2')
+  await act(`document.querySelector('.car__pause').click()`)
+  await sleep(500)
+  await tap('Удалить', 300)
+  const question = await screen()
+  const untouched = (await inBase()).pauses.length
+  await tap('Удалить', 900)
+  check(
+    'удаление прошлой паузы — с вопросом, поля в машине больше нет',
+    has(question, `Удалить паузу с ${shown(start)} по ${shown(yesterday)}?`) && untouched === 1 && !('pauses' in (await inBase())) && !(await inBase()).deleted,
+    JSON.stringify(await inBase()),
+  )
+}
+
+/**
  * Импорт Excel через ИИ (Авто-3, задача 5; Р-10): машина выбрана, не JSON —
  * отказ, ответ ИИ — сводка без записи в базу, «Загрузить» — записи в журнале
  * со строками заправок и «Итогами», тот же ответ ещё раз — всё пропущено.
@@ -4840,7 +5060,7 @@ const PARTS = {
   base: [scenario, syncScenario, journalScenario, askScenario],
   // Местам нужны точки из «Маршрутов».
   routes: [seedJournal, routesScenario, parkingsScenario],
-  plans: [seedJournal, plansScenario],
+  plans: [seedJournal, plansScenario, pauseScenario],
   launch: [seedJournal, launchScenario, importScenario],
   // Копии нужны записи во всех хранилищах — их заводит двойной тап.
   taps: [seedJournal, doubleTapScenario, farYearScenario, leaveScenario, importCarScenario, editedScenario, backupScenario],
