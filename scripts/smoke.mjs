@@ -28,7 +28,7 @@
  * без сети), задача 2 — машины и журнал, свои адреса установки (Р-22),
  * задача 4 — демо, задача 5 — импорт, задача 6 — маршруты, бак заправки
  * (#24), планы (#34), двойной тап (#55), копия данных (#56), «Недавно
- * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96), правка в двух окнах (#97), пауза машины (#101). Проверки прибавляются вместе с экранами.
+ * удалённое» (#67), «Рядом» (#82), далёкий год (#89), набранное не пропадает молча (#90), импорт держит машину (#96), правка в двух окнах (#97), пауза машины (#101), заправка на паузе (#102). Проверки прибавляются вместе с экранами.
  */
 
 import { spawn } from 'node:child_process'
@@ -2712,6 +2712,217 @@ async function pauseScenario() {
 }
 
 /**
+ * Заправка на паузе (#102, Р-51): вопрос перед записью, оба ответа, что вопроса
+ * не обходит и где его нет; «Сделано» у плана; «на паузе» в выборе машины;
+ * «без … дней паузы» у темпа. Машина и планы — от `pauseScenario`; паузу
+ * ставим мимо экрана — и «в другом окне» тоже.
+ */
+async function pauseAskScenario() {
+  const CAR = '01JABCDEFGHJKMNPQRSTVWX901'
+  const PAUSED = 'Зимняя 2 — на паузе'
+  const END = 'Сохранить и снять паузу'
+  const KEEP = 'Сохранить, пауза остаётся'
+  const tap = async (label, wait = 500) => {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(wait)
+  }
+  const type = async (name, value) => {
+    await act(`set(field('${name}'), ${JSON.stringify(value)})`)
+    await sleep(200)
+  }
+  const pickCar = async (name, label) => {
+    await act(`choose(field('${name}'), optionByText('${name}', ${JSON.stringify(label)}))`)
+    await sleep(300)
+  }
+  const dayInPage = (offset) =>
+    run(`(() => { const d = new Date(); d.setDate(d.getDate() + ${offset}); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') })()`)
+  const shown = (date) => date.split('-').reverse().join('.')
+  const rows = (store) =>
+    run(`new Promise((done) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const all = open.result.transaction('${store}').objectStore('${store}').getAll()
+        all.onsuccess = () => { open.result.close(); done(all.result) }
+      }
+    })`)
+  const pauses = async () => JSON.stringify((await rows('cars')).find((car) => car.id === CAR).pauses ?? [])
+  /** Паузы машины — мимо приложения: открытая форма о них не узнаёт. */
+  const setPauses = (list) =>
+    run(`new Promise((done, fail) => {
+      const open = indexedDB.open('avto')
+      open.onsuccess = () => {
+        const tx = open.result.transaction('cars', 'readwrite')
+        const cars = tx.objectStore('cars')
+        cars.get('${CAR}').onsuccess = (event) =>
+          cars.put({ ...event.target.result, updatedAt: new Date().toISOString(), pauses: ${JSON.stringify(list)} })
+        tx.oncomplete = () => { open.result.close(); done(true) }
+        tx.onerror = () => { open.result.close(); fail(tx.error) }
+      }
+    })`)
+  const paid = async (amount) => (await rows('entries')).filter((each) => each.amount === amount)
+  const question = async () => plainSpaces(await run(`document.querySelector('.pause-ask')?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  const restart = async (list) => {
+    await setPauses(list)
+    await go('/')
+    await reload()
+  }
+  const newFuel = async (price, date) => {
+    await tap('Добавить запись')
+    await pickCar('car', PAUSED)
+    await type('liters', '10')
+    await type('price', price)
+    if (date) await type('date', date)
+  }
+
+  const [today, yesterday, before, start, earlier] = [await dayInPage(0), await dayInPage(-1), await dayInPage(-2), await dayInPage(-50), await dayInPage(-51)]
+  const standing = [{ from: start }]
+  const ASK = `«Зимняя 2» на паузе с ${shown(start)}. Снять паузу?`
+  const same = JSON.stringify(standing)
+  await restart(standing)
+
+  // ─ Порядок: ошибки, год, пауза; ни двойное нажатие, ни Enter вопрос не обходят.
+  await newFuel('', undefined)
+  await tap('Сохранить')
+  check('заправка на паузе без суммы — сначала о сумме', (await question()) === '' && (await run(`document.querySelectorAll('.entry-form .error').length`)) > 0)
+  await type('price', '71')
+  await type('date', '2162-12-20')
+  await tap('Сохранить')
+  check('далёкий год внутри паузы — сначала о годе', has(await screen(), '20.12.2162 — год верный?') && (await question()) === '')
+  await type('date', today)
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(300)
+  await run('window.scrollTo(0, document.documentElement.scrollHeight)')
+  await sleep(200)
+  const target = await act(`const box = byText('button', 'Сохранить').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`)
+  for (const clickCount of [1, 2]) {
+    for (const kind of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type: kind, ...target, button: 'left', clickCount })
+    await sleep(120)
+  }
+  await sleep(900)
+  const doubled = await question()
+  check('двойное нажатие «Сохранить» — вопрос, ничего не записано', has(doubled, ASK) && has(doubled, END) && has(doubled, KEEP) && (await paid(710)).length === 0 && (await pauses()) === same, doubled)
+  const narrow = await run(`(() => {
+    const page = document.documentElement
+    const floor = document.querySelector('.tabs').getBoundingClientRect().top
+    const buttons = [...document.querySelectorAll('.pause-ask button')].map((el) => {
+      const box = el.getBoundingClientRect()
+      return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, over: el.scrollWidth - el.clientWidth }
+    })
+    return {
+      whole: buttons.length === 2 && buttons.every((box) => box.left >= 0 && box.right <= page.clientWidth && box.top >= 0 && box.bottom <= floor && box.bottom - box.top >= 44 && box.over <= 0),
+      sideways: page.scrollWidth - page.clientWidth, floor, buttons,
+    }
+  })()`)
+  check('320 px: обе кнопки целиком, от 44 px, над нижней панелью; прокрутки вбок нет', narrow.whole && narrow.sideways <= 0, JSON.stringify(narrow))
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  await run(`document.querySelector('[name="price"]').focus()`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await sleep(500)
+  await tap('Сохранить')
+  check('Enter и ещё «Сохранить» вопрос не обходят', has(await question(), ASK) && (await paid(710)).length === 0)
+
+  // ─ Пауза ни при чём — вопрос уходит; «Отмена» — ничего не записано.
+  await tap('Мойка', 300)
+  const byKind = await question()
+  await tap('Заправка', 300)
+  await tap('Сохранить')
+  await type('date', earlier)
+  const byDate = await question()
+  await type('date', today)
+  await tap('Сохранить')
+  const back = await question()
+  await pickCar('car', 'Солярис 2')
+  const byCar = await question()
+  check('сменили вид, дату или машину — вопрос ушёл', byKind === '' && byDate === '' && has(back, ASK) && byCar === '', JSON.stringify({ byKind, byDate, back, byCar }))
+  await pickCar('car', PAUSED)
+  await tap('Сохранить')
+  await tap('Отмена')
+  check('«Отмена» на вопросе — ни записи, ни снятия', (await paid(710)).length === 0 && (await pauses()) === same)
+
+  // ─ Оба ответа.
+  await newFuel('72')
+  await tap('Сохранить')
+  await tap(KEEP, 900)
+  check('«Сохранить, пауза остаётся» — запись одна, пауза прежняя', (await paid(720)).length === 1 && (await pauses()) === same, await pauses())
+  await act(`[...document.querySelectorAll('.entry')].find((el) => /(^|\\D)720\\D/.test(el.textContent)).click()`)
+  await sleep(500)
+  await type('note', 'правка')
+  await tap('Сохранить', 900)
+  check('правка старой заправки на паузе — без вопроса', (await paid(720))[0]?.note === 'правка' && (await run(`document.querySelector('.entry-form') === null`)))
+  await tap('Добавить запись')
+  await pickCar('car', PAUSED)
+  await tap('Мойка', 200)
+  await type('amount', '721')
+  await tap('Сохранить', 900)
+  check('мойка на паузе — без вопроса', (await paid(721)).length === 1 && (await pauses()) === same)
+  await newFuel('73', yesterday)
+  await type('odometer', '12000')
+  await tap('Сохранить')
+  await tap(END, 900)
+  check(
+    '«Сохранить и снять паузу» — запись одна, последний день стоянки — перед заправкой',
+    (await paid(730)).length === 1 && (await pauses()) === JSON.stringify([{ from: start, to: before }]),
+    `${(await paid(730)).length}; ${await pauses()}`,
+  )
+  await go('/plans')
+  await waitFor(`document.querySelector('.plan') !== null`, '«Планы» после заправки')
+  const plugs = plainSpaces(await run(`[...document.querySelectorAll('.plan')].find((el) => el.textContent.includes('свечи зимней'))?.innerText ?? ''`)).replace(/\s+/g, ' ')
+  check('темп после паузы: 40 км в день и без скольких дней паузы', has(plugs, '40 км в день, без 49 дней паузы'), plugs)
+
+  // ─ Паузу сняли в другом окне, пока на экране вопрос: запись есть, снятая не вернулась.
+  await restart(standing)
+  await newFuel('74')
+  await tap('Сохранить')
+  const lifted = [{ from: start, to: yesterday }]
+  await setPauses(lifted)
+  await tap(END, 900)
+  check('паузу сняли в другом окне — заправка записана, пауза не вернулась', (await paid(740)).length === 1 && (await pauses()) === JSON.stringify(lifted), await pauses())
+
+  // ─ «Сделано» у плана с видом «Заправка»: план закрывается при обоих ответах.
+  for (const [what, price, answer, left] of [
+    ['ОСАГО зимней', '75', KEEP, standing],
+    ['масло зимней', '76', END, [{ from: start, to: yesterday }]],
+  ]) {
+    await restart(standing)
+    await go('/plans')
+    await waitFor(`document.querySelector('.plan') !== null`, '«Планы» с паузой')
+    await act(`[...[...document.querySelectorAll('.plan')].find((el) => el.textContent.includes(${JSON.stringify(what)})).querySelectorAll('button')].find((el) => el.textContent.trim() === 'Сделано').click()`)
+    await sleep(500)
+    await tap('Заправка', 200)
+    await type('liters', '10')
+    await type('price', price)
+    await tap('Сохранить')
+    const asked = await question()
+    const open = (await rows('plans')).find((plan) => plan.what === what && !plan.deleted)
+    await tap(answer, 900)
+    const made = await paid(Number(price) * 10)
+    const done = (await rows('plans')).find((plan) => plan.id === open.id)
+    check(
+      `«Сделано» заправкой, «${answer}» — спрошено, запись одна, план закрыт`,
+      has(asked, ASK) && open.doneDate === undefined && made.length === 1 && done.entryId === made[0].id && done.doneDate === today && (await pauses()) === JSON.stringify(left),
+      `${asked}; ${JSON.stringify(done)}; ${await pauses()}`,
+    )
+  }
+
+  // ─ Выбор машины у плана — та же пометка.
+  await restart(standing)
+  await go('/plans')
+  await waitFor(`document.querySelector('.plans__add') !== null`, '«Планы» с кнопкой')
+  await tap('Добавить план')
+  const options = () => run(`[...document.querySelector('[name="plan-car"]').options].map((option) => option.textContent)`)
+  const marked = await options()
+  await tap('Отмена')
+  await restart([])
+  await go('/plans')
+  await tap('Добавить план')
+  const plainOptions = await options()
+  await tap('Отмена')
+  check('у плана машина «— на паузе» на прежнем месте, без паузы — без пометки', JSON.stringify(marked) === JSON.stringify(plainOptions.map((each) => (each === 'Зимняя 2' ? PAUSED : each))) && marked.includes(PAUSED), `${marked}; ${plainOptions}`)
+}
+
+/**
  * Импорт Excel через ИИ (Авто-3, задача 5; Р-10): машина выбрана, не JSON —
  * отказ, ответ ИИ — сводка без записи в базу, «Загрузить» — записи в журнале
  * со строками заправок и «Итогами», тот же ответ ещё раз — всё пропущено.
@@ -5060,7 +5271,7 @@ const PARTS = {
   base: [scenario, syncScenario, journalScenario, askScenario],
   // Местам нужны точки из «Маршрутов».
   routes: [seedJournal, routesScenario, parkingsScenario],
-  plans: [seedJournal, plansScenario, pauseScenario],
+  plans: [seedJournal, plansScenario, pauseScenario, pauseAskScenario],
   launch: [seedJournal, launchScenario, importScenario],
   // Копии нужны записи во всех хранилищах — их заводит двойной тап.
   taps: [seedJournal, doubleTapScenario, farYearScenario, leaveScenario, importCarScenario, editedScenario, backupScenario],

@@ -586,20 +586,6 @@ export function carLabel(carId: string, cars: readonly Car[]): string {
   return car.archived ? `${car.name} · в архиве` : car.name
 }
 
-/**
- * Машины для выбора в форме плана: активные. Машина плана, ушедшая в архив
- * или ещё не приехавшая, остаётся в выборе — иначе правка молча пересадила
- * бы план; новому плану архивную не выбрать.
- */
-export function planCarOptions(cars: readonly Car[], carId: string): { id: string; name: string }[] {
-  const options = activeCars(cars).map((car) => ({ id: car.id, name: car.name }))
-  if (carId !== '' && !options.some((option) => option.id === carId)) {
-    const car = cars.find((each) => each.id === carId && !each.deleted)
-    options.push({ id: carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
-  }
-  return options
-}
-
 /** Пробег по расчёту округляется до стольких километров: точнее темп не знает. */
 const ABOUT_KM = 100
 

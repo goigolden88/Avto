@@ -121,6 +121,9 @@ const SCREENS = [
   { name: 'pausecars', path: '/settings?block=cars', title: 'Настройки', prepare: pauseCar, last: true, openOnly: true },
   { name: 'pausecar', path: '/settings?block=cars', title: 'Настройки', prepare: openPausedCar, last: true, openOnly: true },
   { name: 'pauseplans', path: '/plans', title: 'Планы', prepare: openPausedPlans, last: true, openOnly: true },
+  // Заправка на паузе (Р-51): «— на паузе» в выборе машины и вопрос; потом паузу сняли — «без … дней паузы» у темпа.
+  { name: 'pauseask', path: '/', title: 'Авто', prepare: askPause, last: true, openOnly: true },
+  { name: 'pausepace', path: '/plans', title: 'Планы', prepare: openPaceAfterPause, last: true, openOnly: true },
 ]
 
 /**
@@ -662,6 +665,29 @@ async function openPausedPlans() {
   await pauseCar()
   await openPath('/plans')
   await waitFor(`document.querySelector('.plans').innerText.includes('машина на паузе')`, '«машина на паузе» у плана')
+}
+
+/** Новая заправка «Соляриса», который на паузе: «Сохранить» спрашивает и не пишет. */
+async function askPause() {
+  await openPath('/settings?block=cars')
+  await pauseCar()
+  await openPath('/')
+  await press('Добавить запись')
+  await choose('car', 'Солярис — на паузе')
+  await fill('liters', '40')
+  await fill('price', '55,5')
+  await press('Сохранить')
+  await waitFor(`document.querySelector('.pause-ask')`, 'вопрос о паузе')
+}
+
+/** Заправка с пробегом, ответ «снять» — и «Планы», где в темп попала стоянка. */
+async function openPaceAfterPause() {
+  await askPause()
+  await fill('odometer', '64000')
+  await press('Сохранить и снять паузу')
+  await waitFor(`!document.querySelector('.entry-form')`, 'заправка записана')
+  await openPath('/plans')
+  await waitFor(`/без \\d+\\s\\S+ паузы/.test(document.querySelector('.plans').innerText)`, '«без … дней паузы» у плана')
 }
 
 /** Раскрывает блок по заголовку, если он свёрнут. */

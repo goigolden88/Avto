@@ -132,11 +132,25 @@ describe('темп и паузы — Р-50', () => {
   it('проехали 6 000 км за 100 дней, стояли 134, проехали 600 за 10 — темп 60 км в день', () => {
     const list = [[244, 10_000], [200, 12_000], [144, 16_000], [0, 16_600]] as const
     const pause = { from: ago(143), to: ago(10) }
-    expect(mileage(list, [pause])?.pace).toEqual({ perDay: 60, count: 4, from: ago(244) })
+    expect(mileage(list, [pause])?.pace).toEqual({ perDay: 60, count: 4, from: ago(244), stood: 134 })
     // Поставили в день показания — дни те же.
     expect(mileage(list, [{ from: ago(144), to: ago(11) }])?.pace?.perDay).toBe(60)
     // Без паузы стоянка сошла бы за езду.
     expect(mileage(list)).toMatchObject({ pace: null, why: 'few' })
+  })
+
+  it('в темп попала стоянка — рядом сказано, без скольких дней; пауза вне отрезка — строка прежняя', () => {
+    const list = [[244, 10_000], [200, 12_000], [144, 16_000], [0, 16_600]] as const
+    const text = (pauses?: Pause[], on: readonly (readonly [number, number])[] = list) => {
+      const pace = mileage(on, pauses)?.pace
+      return pace ? paceText(pace, day).replace(/\s/g, ' ') : null
+    }
+    expect(text([{ from: ago(143), to: ago(10) }])).toBe('по 4 показаниям с 16.02, 60 км в день, без 134 дней паузы')
+    // Стоянка наполовину до первого показания — считается только её часть внутри.
+    const steady = [[60, 10_000], [30, 11_000], [0, 12_000]] as const
+    expect(text([{ from: ago(80), to: ago(40) }], steady)).toBe('по 3 показаниям с 19.08, 51 км в день, без 21 дня паузы')
+    expect(text([{ from: ago(200), to: ago(61) }], steady)).toBe(text(undefined, steady))
+    expect(text(undefined, steady)).toBe('по 3 показаниям с 19.08, 33 км в день')
   })
 
   it('две паузы вычитаются обе; наложенные (приехали синхронизацией) — по разу', () => {

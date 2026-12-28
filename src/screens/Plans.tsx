@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Car, Entry, Plan } from '../app/model.ts'
 import { UNDO_HINT } from '../deleted.ts'
-import { activeCars, defaultCarId } from '../modules/log/cars.ts'
+import { activeCars, carOptions, defaultCarId } from '../modules/log/cars.ts'
 import type { EntryDraft } from '../modules/log/entries.ts'
 import { mileagesOf } from '../modules/log/pace.ts'
 import {
@@ -23,7 +23,6 @@ import {
   newPlanDraft,
   odometerText,
   PLAN_TOGETHER,
-  planCarOptions,
   planDates,
   planDraftOf,
   plansAhead,
@@ -426,7 +425,7 @@ function PlanForm({
       <label className="field">
         <span>Машина</span>
         <select name="plan-car" value={draft.carId} onChange={field('carId')}>
-          {planCarOptions(cars, draft.carId).map((option) => (
+          {carOptions(cars, draft.carId, today()).map((option) => (
             <option key={option.id} value={option.id}>
               {option.name}
             </option>
