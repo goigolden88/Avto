@@ -4,7 +4,7 @@
  * которых срок впереди.
  *
  * Введённый срок — днём; дата по пробегу — расчёт, и отдаётся только месяцем:
- * день прыгал бы с каждой заправкой. «Пора» и «просрочено» — не впереди и сюда
+ * день прыгал бы с каждой заправкой. Машина на паузе (Р-50) — только срок. «Пора» и «просрочено» — не впереди и сюда
  * не идут. Сколько планов, в каком порядке и как далеко — решает ядро.
  *
  * Переносятся «что сделать» и имя машины. Заметки, ориентира по пробегу,
@@ -59,7 +59,7 @@ function withCar(what: string, car: Car): string {
 /** Планы вперёд на день `day`. Планов нет — пустой список. */
 export function plansForLine({ cars, entries, plans }: AheadData, day: DateStr): Ahead[] {
   const active = activeCars(cars)
-  const mileages = mileagesOf(entries, day)
+  const mileages = mileagesOf(entries, cars, day)
   return plansLater(plans, cars, day, mileages).flatMap((plan): Ahead[] => {
     // Машины нет: удалена или ещё не приехала — чей это план, не сказать.
     const car = active.find((each) => each.id === plan.carId)

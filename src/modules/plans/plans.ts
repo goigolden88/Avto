@@ -11,7 +11,7 @@
  * дня. Ориентир по пробегу (Р-36): «пора» — когда до него дошло показание
  * журнала, а не расчёт; до того — примерная дата по темпу езды
  * (`log/pace.ts`), она не хранится. Есть и дата, и пробег — «пора» по тому,
- * что раньше. О сроке говорят «Планы» и строки на «Главной», а включены
+ * что раньше. Машина на паузе (Р-50) — ориентир молчит, остаётся срок. О сроке говорят «Планы» и строки на «Главной», а включены
  * напоминания — и уведомление в день срока (Р-39): о чём оно — здесь, звонок —
  * `src/notify.ts`.
  *
@@ -39,7 +39,7 @@ import { KIND_LABELS, newDraft, withKind, type EntryDraft } from '../log/entries
 import type { FormDate } from '../log/far.ts'
 import { formatNumber, numberInput, parseNumber } from '../log/numbers.ts'
 import { parseOdometer, readingDay } from '../log/odometer.ts'
-import { dayOfKm, kmAt, PACE_WHY, paceText, type Mileage } from '../log/pace.ts'
+import { dayOfKm, kmAt, PACE_WHY, paceText, pausedNote, type Mileage } from '../log/pace.ts'
 
 // ─── Форма ─────────────────────────────────────────────────────────────────
 
@@ -202,8 +202,9 @@ function targetOf(plan: Plan): number | undefined {
   return typeof plan.odometer === 'number' && Number.isFinite(plan.odometer) ? plan.odometer : undefined
 }
 
-/** Показание журнала, которое дошло до ориентира плана. Не дошло или нет его — null. */
+/** Показание журнала, которое дошло до ориентира плана. Не дошло, нет его или машина на паузе (Р-50) — null. */
 function reachedAt(plan: Plan, mileage: Mileage | undefined): { date: DateStr; km: number } | null {
+  if (mileage?.why === 'paused') return null
   const target = targetOf(plan)
   return target !== undefined && mileage !== undefined && mileage.last.km >= target ? mileage.last : null
 }
@@ -217,7 +218,7 @@ function reachedAt(plan: Plan, mileage: Mileage | undefined): { date: DateStr; k
 export function odometerDate(plan: Plan, mileage: Mileage | undefined): DateStr | null {
   const target = targetOf(plan)
   if (target === undefined || !mileage?.pace || reachedAt(plan, mileage)) return null
-  return dayOfKm(target, mileage.last, mileage.pace)
+  return dayOfKm(target, mileage)
 }
 
 /** Когда план: срок — точный, дата по пробегу — примерная (`about`). */
@@ -609,8 +610,9 @@ export type OdometerLines = { text: string; note: string }
  * Ориентир по пробегу словами (Р-36): «к 120 000 км · сейчас около 113 100 км ·
  * примерно в мае», под ним — «по 14 показаниям с 03.06, 38 км в день». Темпа
  * нет — последний пробег журнала и почему нет даты; журнал дошёл до ориентира —
- * «пора по пробегу». Пробега в журнале нет — только «к 120 000 км». Ориентира
- * нет — пусто.
+ * «пора по пробегу». Машина на паузе (Р-50) — последний пробег и «машина на
+ * паузе с 01.11», даже если ориентир пройден. Пробега в журнале нет — только
+ * «к 120 000 км». Ориентира нет — пусто.
  */
 export function odometerText(plan: Plan, mileage: Mileage | undefined, day: DateStr): OdometerLines {
   const goal = targetOf(plan)
@@ -620,14 +622,14 @@ export function odometerText(plan: Plan, mileage: Mileage | undefined, day: Date
   const target = `к ${km(goal)}`
   if (!mileage) return { text: target, note: '' }
 
-  const { last, pace, why } = mileage
-  const known = `${km(last.km)} (${readingDay(last.date, day)})`
+  const known = `${km(mileage.last.km)} (${readingDay(mileage.last.date, day)})`
+  if (mileage.why === 'paused') return { text: `${target} · сейчас ${known}`, note: pausedNote(mileage.since, day) }
   if (reachedAt(plan, mileage)) return { text: `пора по пробегу: ${known}`, note: '' }
-  if (!pace) return { text: `${target} · сейчас ${known}`, note: PACE_WHY[why] }
+  if (!mileage.pace) return { text: `${target} · сейчас ${known}`, note: PACE_WHY[mileage.why] }
 
-  const about = `около ${km(Math.round(kmAt(last, pace, day) / ABOUT_KM) * ABOUT_KM)}`
-  const when = aboutText(dayOfKm(goal, last, pace), day) || 'по расчёту — уже, проверьте одометр'
-  return { text: `${target} · сейчас ${about} · ${when}`, note: paceText(pace, day) }
+  const about = `около ${km(Math.round(kmAt(mileage, day) / ABOUT_KM) * ABOUT_KM)}`
+  const when = aboutText(dayOfKm(goal, mileage), day) || 'по расчёту — уже, проверьте одометр'
+  return { text: `${target} · сейчас ${about} · ${when}`, note: paceText(mileage.pace, day) }
 }
 
 // ─── «Сделано» ─────────────────────────────────────────────────────────────

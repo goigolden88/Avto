@@ -331,7 +331,7 @@ describe.each(DAYS)('демо от %s', (day) => {
   })
 
   describe('планы', () => {
-    const mileages = mileagesOf(entries, day)
+    const mileages = mileagesOf(entries, data.cars, day)
     const list = listPlans(data.plans, day, mileages)
     const states = list.open.map((plan) => planState(plan, day, mileages))
 

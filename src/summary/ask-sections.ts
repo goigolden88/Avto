@@ -8,7 +8,7 @@
  * периода: за неделю у машины одна-две записи, по ним ответить не на чем.
  *
  * Читает машины, журнал, планы и валюту — остального нет уже в типе
- * `AskData`. Госномера и «где делал» в тексте нет никогда, заметки плана —
+ * `AskData`. Госномера, причины паузы (Р-50) и «где делал» в тексте нет никогда, заметки плана —
  * пока он не сделан: «Сделано» с записью кладёт её в заметку записи. Имя
  * машины, АЗС, «что делали», нарушение, заметка записи и «что сделать»
  * уходят как вписаны.
@@ -22,6 +22,7 @@ import { entryDetails, KIND_LABELS, sortEntries } from '../modules/log/entries.t
 import { formatMoney, formatNumber } from '../modules/log/numbers.ts'
 import { odometersOf, readingDay, SUSPECT_TEXT, suspectsText } from '../modules/log/odometer.ts'
 import { mileagesOf, PACE_FLAT_TEXT, PACE_NEED_TEXT, PACE_WHY, paceText, type Mileage } from '../modules/log/pace.ts'
+import { pauseOn, pauseText } from '../modules/log/pauses.ts'
 import {
   basisText,
   CHEAP_SPAN,
@@ -91,21 +92,24 @@ const listOr = (lines: readonly string[], empty: string) => (lines.length === 0 
 
 // ─── Машины ────────────────────────────────────────────────────────────────
 
-/** Последний пробег с днём и темп с основанием; темпа нет — почему. */
+/** Последний пробег с днём и темп с основанием; темпа нет — почему. О паузе скажет `carLine`. */
 function mileageParts(mileage: Mileage | undefined, day: DateStr): string[] {
   if (!mileage) return ['пробега в журнале нет']
-  const { last, pace, why } = mileage
+  const { last } = mileage
   const known = `последний пробег ${formatNumber(last.km, 0)} км (${readingDay(last.date, day)})`
-  if (pace) return [known, `темп — ${paceText(pace, day)}`]
+  if (mileage.why === 'paused') return [known]
+  if (mileage.pace) return [known, `темп — ${paceText(mileage.pace, day)}`]
   // «Дата появится…» и «даты нет» из `PACE_WHY` — о плане; у машины — сразу, чего не хватает.
   const reasons = { few: `нужно ${PACE_NEED_TEXT}`, flat: PACE_FLAT_TEXT, stale: PACE_WHY.stale }
-  return [known, `темпа нет: ${reasons[why]}`]
+  return [known, `темпа нет: ${reasons[mileage.why]}`]
 }
 
 function carLine(carId: string, cars: readonly Car[], mileages: Mileages, day: DateStr): string {
   const car = cars.find((each) => each.id === carId)
   const fuel = !car ? '' : car.fuel ? `топливо ${car.fuel}` : 'топливо не вписано'
-  return item([carLabel(carId, cars), fuel, ...mileageParts(mileages.get(carId), day)])
+  // Без причины: она остаётся в приложении (Р-50).
+  const pause = car && pauseOn(car, day)
+  return item([carLabel(carId, cars), fuel, ...mileageParts(mileages.get(carId), day), pause ? pauseText(pause) : ''])
 }
 
 // ─── По месяцам ────────────────────────────────────────────────────────────
@@ -198,7 +202,7 @@ export function askMarkdown(data: AskData, day: DateStr, period: Period): string
   const cars = sortCars(data.cars)
   const entries = data.entries.filter((entry) => !entry.deleted)
   const currency = readCurrency(data.prefs)
-  const mileages = mileagesOf(entries, day)
+  const mileages = mileagesOf(entries, cars, day)
   const odometers = odometersOf(entries)
 
   // Месяц в отборе журнала — до последнего числа: будущее отсеяно до расчёта.

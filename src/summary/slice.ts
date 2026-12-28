@@ -12,7 +12,7 @@
  *
  * Читает только синхронизируемое: машины, журнал, планы и общие настройки
  * (валюта). `settings` устройства — главная машина — сюда не попадает (Я-16
- * «FamilyCore»). Госномера, нарушения, «что делали», сервиса, АЗС, заметок —
+ * «FamilyCore»). Госномера, причины паузы (Р-50), нарушения, «что делали», сервиса, АЗС, заметок —
  * записей и планов, — ориентира плана по пробегу, расхода, маршрутов и
  * парковок в срезе нет никогда.
  *
@@ -199,12 +199,13 @@ function finesUnpaid(entries: readonly Entry[], day: DateStr): Attention[] {
 
 /**
  * Планы машин не в архиве, у которых пришёл срок или пробег по журналу, —
- * правилом «Главной» (`isDue`), одним числом (Р-45). Названий, машин и заметок
+ * правилом «Главной» (`isDue`), одним числом (Р-45); машина на паузе — только
+ * срок (Р-50). Названий, машин и заметок
  * нет: пункт читают и соседи, и бот. Нет таких — пункта нет.
  */
 function plansDue(cars: readonly Car[], entries: readonly Entry[], plans: readonly Plan[], day: DateStr): Attention[] {
   const active = new Set(activeCars(cars).map((car) => car.id))
-  const mileages = mileagesOf(entries, day)
+  const mileages = mileagesOf(entries, cars, day)
   const due = plans.filter((plan) => !plan.deleted && active.has(plan.carId) && isDue(plan, day, mileages))
   if (due.length === 0) return []
   const overdue = due.filter((plan) => planState(plan, day, mileages) === 'overdue').length
