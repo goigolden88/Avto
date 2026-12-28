@@ -96,6 +96,7 @@ const SCREENS = [
   { name: 'plandelete', path: '/plans', title: 'Планы', prepare: askPlanDelete },
   { name: 'settings', path: '/settings', title: 'Настройки' },
   { name: 'carform', path: '/settings?block=cars', title: 'Настройки', prepare: () => press('Добавить машину') },
+  { name: 'pauseform', path: '/settings?block=cars', title: 'Настройки', prepare: () => openPauseForm(), openOnly: true },
   { name: 'help', path: '/help', title: 'Справка' },
   // «Спросить ИИ»: «всё раскрыто» — с текстом, который уйдёт.
   { name: 'ask', path: '/ai', title: 'Спросить ИИ', prepare: askReady },
@@ -116,6 +117,10 @@ const SCREENS = [
   // Запись правили в двух окнах (Р-49): ответ формы и вопрос об удалённой — после «удалённого», оно считает строки.
   { name: 'edited', path: '/plans', title: 'Планы', prepare: () => savePlanAfter({ what: 'сменить ремень', odometer: 71_000 }), last: true, openOnly: true },
   { name: 'gone', path: '/plans', title: 'Планы', prepare: () => savePlanAfter({ deleted: true }), last: true, openOnly: true },
+  // Машина на паузе (Р-50) — в самом конце: ориентиры планов «Соляриса» замолкают.
+  { name: 'pausecars', path: '/settings?block=cars', title: 'Настройки', prepare: pauseCar, last: true, openOnly: true },
+  { name: 'pausecar', path: '/settings?block=cars', title: 'Настройки', prepare: openPausedCar, last: true, openOnly: true },
+  { name: 'pauseplans', path: '/plans', title: 'Планы', prepare: openPausedPlans, last: true, openOnly: true },
 ]
 
 /**
@@ -615,6 +620,48 @@ async function savePlanAfter(aside) {
   await fill('plan-odometer', '72000')
   await press('Сохранить')
   await waitFor(`document.querySelector('form [role="alert"]')`, 'ответ формы')
+}
+
+/** Форма машины из списка — по части имени. */
+async function openCar(part) {
+  await openFold('Машины')
+  await run(`[...document.querySelectorAll('.car')].find((el) => el.textContent.includes(${JSON.stringify(part)})).click()`)
+  await settle()
+}
+
+/** Форма новой паузы, набрана целиком. */
+async function openPauseForm() {
+  await openCar('Солярис')
+  await press('Поставить на паузу')
+  await fill('pause-from', '2026-10-15')
+  await fill('pause-to', '2027-03-15')
+  await fill('pause-why', 'в гараже')
+  await settle()
+}
+
+/** «Солярис» на паузе с длинной причиной; следующий экран — уже на паузе. */
+async function pauseCar() {
+  await openFold('Машины')
+  const seen = `[...document.querySelectorAll('.car')].some((el) => el.textContent.includes('на паузе с 15.10.2026'))`
+  if (await run(seen)) return
+  await openPauseForm()
+  await fill('pause-why', `в гараже до весны: ${LONG_WORD}`)
+  await press('Сохранить')
+  await waitFor(seen, 'машина на паузе в списке')
+  await settle()
+}
+
+async function openPausedCar() {
+  await pauseCar()
+  await openCar('Солярис')
+}
+
+/** «Планы» с «машина на паузе» у ориентира. */
+async function openPausedPlans() {
+  await openPath('/settings?block=cars')
+  await pauseCar()
+  await openPath('/plans')
+  await waitFor(`document.querySelector('.plans').innerText.includes('машина на паузе')`, '«машина на паузе» у плана')
 }
 
 /** Раскрывает блок по заголовку, если он свёрнут. */

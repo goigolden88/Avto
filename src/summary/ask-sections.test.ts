@@ -189,6 +189,16 @@ describe('машины', () => {
     expect(section(ask({ ...DATA, entries: stood }), 'Машины')).toMatch(/темпа нет: пробег между показаниями не вырос$/m)
   })
 
+  it('на паузе (Р-50) — с какого дня, без причины и просьб; пробега в журнале нет — тоже', () => {
+    const paused = (fields: Partial<Car>) => [car('C1', 'Солярис', { pauses: [{ from: '2026-11-01', why: 'ждёт запчасти' }], ...fields })]
+    const text = ask({ ...DATA, cars: paused({}), entries: ENTRIES.filter((each) => each.date < '2026-11-01') })
+    expect(text).toContain('- Солярис · топливо не вписано · последний пробег 10 000 км (31.10) · на паузе с 01.11.2026\n')
+    expect(section(text, 'Планы')).toContain('к 13 000 км · сейчас 10 000 км (31.10) · машина на паузе с 01.11\n')
+    for (const part of ['ждёт запчасти', 'впишите свежий', 'темпа нет']) expect(text).not.toContain(part)
+    expect(ask({ cars: paused({}) })).toContain('пробега в журнале нет · на паузе с 01.11.2026\n')
+    expect(ask({ cars: paused({ pauses: [{ from: '2026-11-01', to: '2026-12-23' }] }) })).not.toContain('на паузе')
+  })
+
   it('машина записи ещё не приехала — траты не пропали', () => {
     const text = ask({ entries: [entry('E1', { carId: 'C9', kind: 'wash', amount: 350 })] })
     expect(text).toContain('### машина не найдена')

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { db } from '../app/core.ts'
-import type { Car } from '../app/model.ts'
+import type { Car, Pause } from '../app/model.ts'
 import { UNDO_HINT } from '../deleted.ts'
 import {
   activeCars,
@@ -17,16 +17,32 @@ import {
 import { entriesCount } from '../modules/log/filter.ts'
 import { FUEL_HINTS } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
+import {
+  buildPause,
+  dropPause,
+  endPause,
+  newPauseDraft,
+  pauseDates,
+  pauseDraftOf,
+  pauseOn,
+  pauseSpan,
+  pausesOf,
+  pauseText,
+  savePause,
+  type PauseDraft,
+} from '../modules/log/pauses.ts'
 import type { Edited } from '../shared/core/edited.ts'
 import { ulid } from '../shared/core/id.ts'
-import { nowIso, plural } from '../shared/core/dates.ts'
+import { nowIso, plural, type DateStr } from '../shared/core/dates.ts'
 import type { FieldNames } from '../shared/ui/edited.ts'
 import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
+import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { useLog, useMainCar } from './useLog.ts'
+import { useYearAsk } from './useYearAsk.tsx'
 
 /** Госномер, топливо и бак — строкой под названием. */
 function carLine(car: Car): string {
@@ -51,10 +67,23 @@ type Editing = {
   result: Edited<Car> | null
 }
 
-/** Что открыто в блоке: форма машины или подтверждение удаления. */
-type Mode = Editing | { kind: 'delete'; id: string } | null
+/** «на паузе с 01.11.2026 · в гараже». Не на паузе — пусто. */
+function pauseLine(car: Car, day: DateStr): string {
+  const pause = pauseOn(car, day)
+  return pause ? [pauseText(pause), pause.why].filter(Boolean).join(' · ') : ''
+}
+
+/** Форма паузы машины `car` (Р-50). `was` — пауза, какой её открыли; у новой нет. */
+type Pausing = { kind: 'pause'; car: Car; was?: Pause; saved: PauseDraft; draft: PauseDraft }
+
+/** Что открыто в блоке: форма машины, форма её паузы или подтверждение удаления. */
+type Mode = Editing | Pausing | { kind: 'delete'; id: string } | null
 
 const editing = (saved: CarDraft, base?: Car): Editing => ({ kind: 'edit', base, saved, draft: saved, errors: [], result: null })
+
+const pausing = (car: Car, saved: PauseDraft, was?: Pause): Pausing => ({ kind: 'pause', car, was, saved, draft: saved })
+
+const CAR_GONE = 'Машину удалили — в другом окне или на другом устройстве. Пауза не записана.'
 
 /** Имена полей в ответе формы — слова её подписей. */
 const CAR_NAMES: FieldNames<Car> = { name: 'название', plate: 'госномер', fuel: 'топливо', tank: 'объём бака' }
@@ -64,6 +93,10 @@ const CAR_NAMES: FieldNames<Car> = { name: 'название', plate: 'госн�
  * вернуть, удалить. Удаление машины с записями — метками на машине и на
  * каждой записи, чтобы оно доехало до других устройств; подтверждение
  * называет, сколько записей уйдёт, и предлагает архив.
+ *
+ * Пауза (Р-50) — в форме машины: поставить, снять, прошлые — списком. Своя
+ * форма встаёт на место формы машины и пишет одно поле — поверх машины, какая
+ * лежит в базе сейчас.
  *
  * Главная машина (Р-21) — здесь же, когда активных машин две и больше;
  * она своя на каждом устройстве.
@@ -77,9 +110,10 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   const [mode, setMode] = useState<Mode>(null)
   const [error, setError] = useState('')
   const { busy, once } = useOnce()
+  const day = useToday()
   const top = useRef<HTMLDivElement>(null)
 
-  const unsaved = mode?.kind === 'edit' && differs(mode.saved, mode.draft)
+  const unsaved = (mode?.kind === 'edit' || mode?.kind === 'pause') && differs(mode.saved, mode.draft)
   useUnsaved(unsaved)
   /**
    * Сделать то, что закроет форму заодно, — спросив, если набрана она сама:
@@ -95,7 +129,7 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
   const cars = data ? sortCars(data.cars) : []
   const isLive = (id: string) => cars.some((car) => car.id === id)
   // Открытую машину удалили в другом окне — строка с формой остаётся: в ней набранное.
-  const opened = mode?.kind === 'edit' ? mode.base : undefined
+  const opened = mode?.kind === 'edit' ? mode.base : mode?.kind === 'pause' ? mode.car : undefined
   const rows = opened && !isLive(opened.id) ? sortCars([...cars, opened]) : cars
   const active = data ? activeCars(data.cars) : []
   const archived = cars.length - active.length
@@ -141,6 +175,28 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
     void run(() => db.update('cars', car.id, ({ archived: _archived, ...rest }) => (value ? { ...rest, archived: true } : rest)))
   }
 
+  /** Открыть форму паузы: от прежней попытки ошибки в ней нет. */
+  function openPause(next: Pausing) {
+    setError('')
+    setMode(next)
+  }
+
+  /** Паузы машины — поверх свежей записи: `change` отдаёт новую машину или слова, почему нельзя. */
+  function changePauses(car: Car, change: (fresh: Car) => Car | string) {
+    void run(async () => {
+      let refused = ''
+      const written = await db.update('cars', car.id, (fresh) => {
+        const next = change(fresh)
+        if (typeof next !== 'string') return next
+        refused = next
+        return null
+      })
+      const problem = written === null ? CAR_GONE : refused
+      setError(problem)
+      return problem === ''
+    })
+  }
+
   function remove(car: Car) {
     void run(async () => {
       // Записи — из базы, а не с экрана: могли приехать синхронизацией только что.
@@ -174,6 +230,38 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                       onCancel={() => setMode(null)}
                       onArchive={() => closing(() => setArchived(car, !car.archived))}
                       onDelete={() => setMode({ kind: 'delete', id: car.id })}
+                      pauses={
+                        <Pauses
+                          car={car}
+                          day={day}
+                          busy={busy}
+                          onAdd={() => closing(() => openPause(pausing(car, newPauseDraft(day))))}
+                          onOpen={(pause) => closing(() => openPause(pausing(car, pauseDraftOf(pause), pause)))}
+                          onEnd={() => closing(() => changePauses(car, (fresh) => endPause(fresh, day)))}
+                        />
+                      }
+                    />
+                  </li>
+                )
+              }
+              if (mode?.kind === 'pause' && mode.car.id === car.id) {
+                const { was } = mode
+                return (
+                  <li key={car.id}>
+                    <PauseForm
+                      mode={mode}
+                      car={car}
+                      day={day}
+                      busy={busy}
+                      error={error}
+                      onChange={(draft) => setMode({ ...mode, draft })}
+                      onSave={(pause) => changePauses(car, (fresh) => savePause(fresh, was, pause))}
+                      onDelete={was && (() => changePauses(car, (fresh) => dropPause(fresh, was)))}
+                      // Назад к форме машины: оттуда и пришли.
+                      onCancel={() => {
+                        setError('')
+                        setMode(isLive(car.id) ? editing(carDraftOf(car), car) : null)
+                      }}
                     />
                   </li>
                 )
@@ -224,6 +312,7 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
                       {car.archived && <span className="muted"> · в архиве</span>}
                     </span>
                     {carLine(car) && <span className="muted">{carLine(car)}</span>}
+                    {pauseLine(car, day) && <span className="muted">{pauseLine(car, day)}</span>}
                   </button>
                 </li>
               )
@@ -266,8 +355,168 @@ export function CarsSettings({ reveal }: { reveal: boolean }) {
           )}
         </>
       )}
-      {error && <p className="error">{error}</p>}
+      {/* Форма паузы показывает ошибку сама, рядом с кнопкой. */}
+      {error && mode?.kind !== 'pause' && <p className="error">{error}</p>}
     </Fold>
+  )
+}
+
+/**
+ * Паузы в форме машины (Р-50): какие есть — от поздних, тап открывает; «Снять
+ * паузу» у стоящей, «Поставить на паузу» у остальных, кроме машины в архиве.
+ */
+function Pauses({
+  car,
+  day,
+  busy,
+  onAdd,
+  onOpen,
+  onEnd,
+}: {
+  car: Car
+  day: DateStr
+  busy: boolean
+  onAdd: () => void
+  onOpen: (pause: Pause) => void
+  onEnd: () => void
+}) {
+  const pauses = pausesOf(car).reverse()
+  const paused = pauseOn(car, day) !== null
+  if (car.archived && pauses.length === 0) return null
+  return (
+    <div className="field">
+      <span>Пауза — машина стоит: пробег не спрашиваем, о сроках напоминаем</span>
+      {pauses.length > 0 && (
+        <ul className="plain entries">
+          {pauses.map((pause) => (
+            <li key={pause.from}>
+              <button type="button" className="car car__pause" onClick={() => onOpen(pause)}>
+                <span>
+                  {pauseSpan(pause)}
+                  {pause.to === undefined && ' — пока не снимете'}
+                </span>
+                {pause.why && <span className="muted">{pause.why}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="row row--wrap">
+        {paused && (
+          <button type="button" className="btn" disabled={busy} onClick={onEnd}>
+            Снять паузу
+          </button>
+        )}
+        {!paused && !car.archived && (
+          <button type="button" className="btn" onClick={onAdd}>
+            Поставить на паузу
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Форма паузы — новой и прошлой: «С», «По» (пусто — пока не снимут) и причина.
+ * Ошибки — после первого «Сохранить», далёкий год — вопросом (Р-46), удаление
+ * — после вопроса.
+ */
+function PauseForm({
+  mode,
+  car,
+  day,
+  busy,
+  error,
+  onChange,
+  onSave,
+  onDelete,
+  onCancel,
+}: {
+  mode: Pausing
+  /** Машина, какая она сейчас: с её паузами дни не должны пересечься. */
+  car: Car
+  day: DateStr
+  busy: boolean
+  /** Почему не записалось. */
+  error: string
+  onChange: (draft: PauseDraft) => void
+  onSave: (pause: Pause) => void
+  /** У новой паузы нет. */
+  onDelete?: () => void
+  onCancel: () => void
+}) {
+  const { draft, was } = mode
+  const [tried, setTried] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const result = buildPause(draft, was, car, day)
+  const year = useYearAsk(result.ok ? pauseDates(draft, was) : [])
+  const field = (key: keyof PauseDraft) => (event: { target: { value: string } }) =>
+    onChange({ ...draft, [key]: event.target.value })
+
+  return (
+    <form
+      className="form"
+      onSubmit={(event) => {
+        event.preventDefault()
+        setTried(true)
+        if (result.ok && year.passes()) onSave(result.pause)
+      }}
+    >
+      <p className="car__name">
+        {car.name}: {was ? 'пауза' : 'поставить на паузу'}
+      </p>
+      <label className="field">
+        <span>С</span>
+        <input type="date" name="pause-from" value={draft.from} onChange={field('from')} />
+      </label>
+      <label className="field">
+        <span>По — последний день стоянки; пусто — пока не сниму</span>
+        <input type="date" name="pause-to" value={draft.to} onChange={field('to')} />
+      </label>
+      <label className="field">
+        <span>Причина — по желанию</span>
+        <input name="pause-why" value={draft.why} autoComplete="off" placeholder="в гараже" onChange={field('why')} />
+      </label>
+
+      {tried &&
+        !result.ok &&
+        result.errors.map((each) => (
+          <p key={each} className="error">
+            {each}
+          </p>
+        ))}
+      {error && <p className="error">{error}</p>}
+      {!asking && year.question}
+
+      {asking && was && onDelete ? (
+        <div className="panel confirm">
+          <p>Удалить паузу {pauseSpan(was)}? Эти дни снова будут считаться днями езды.</p>
+          <div className="row row--wrap">
+            <button type="button" className="btn btn--danger" disabled={busy} onClick={onDelete}>
+              Удалить
+            </button>
+            <button type="button" className="btn" onClick={() => setAsking(false)}>
+              Отмена
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="form__actions row--wrap">
+          {onDelete && (
+            <button type="button" className="btn btn--danger" onClick={() => setAsking(true)}>
+              Удалить
+            </button>
+          )}
+          <button type="button" className="btn" onClick={onCancel}>
+            Отмена
+          </button>
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            Сохранить
+          </button>
+        </div>
+      )}
+    </form>
   )
 }
 
@@ -286,6 +535,7 @@ function CarForm({
   onCancel,
   onArchive,
   onDelete,
+  pauses,
 }: {
   mode: Pick<Editing, 'draft' | 'errors' | 'result'>
   /** Живая машина; новой и удалённой в другом окне — нет. */
@@ -300,6 +550,8 @@ function CarForm({
   onCancel: () => void
   onArchive?: () => void
   onDelete?: () => void
+  /** Паузы (Р-50) — у живой машины. */
+  pauses?: ReactNode
 }) {
   const { draft, errors, result } = mode
   const [newId] = useState(ulid)
@@ -343,6 +595,7 @@ function CarForm({
         <span>Объём бака, л — по желанию</span>
         <input name="car-tank" value={draft.tank} inputMode="decimal" autoComplete="off" onChange={field('tank')} />
       </label>
+      {car && pauses}
 
       {errors.map((each) => (
         <p key={each} className="error">

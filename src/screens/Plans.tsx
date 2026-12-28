@@ -67,7 +67,8 @@ type Mode =
  * регулярные (Р-29) или без срока. Сверху — планы, у которых пришёл срок или
  * пробег, с пометкой «пора» или «просрочено»; дальше — по ближайшему из срока
  * и расчётной даты; внизу — без того и другого. У ориентира по пробегу —
- * пробег на сегодня и примерная дата по темпу езды, под ними основание (Р-36).
+ * пробег на сегодня и примерная дата по темпу езды, под ними основание (Р-36);
+ * машина на паузе — ни даты, ни «пора» по пробегу (Р-50).
  *
  * «Сделано» открывает новую запись «Ремонт» с текстом и заметкой плана (вид
  * можно сменить), над ней — «Без траты» (Р-34): план закрывается датой, без
@@ -146,7 +147,7 @@ function Overview({
   const { cars, entries } = log
   const day = useToday()
   const active = activeCars(cars)
-  const mileages = mileagesOf(entries, day)
+  const mileages = mileagesOf(entries, cars, day)
   const list = listPlans(plans, day, mileages)
 
   function add() {
@@ -308,7 +309,7 @@ export function PlansLine({ log }: { log: LogData | null }) {
   const { plans } = usePlans()
   const day = useToday()
   if (!plans || !log) return null
-  const mileages = mileagesOf(log.entries, day)
+  const mileages = mileagesOf(log.entries, log.cars, day)
   const count = dueCount(plans, day, mileages)
   const check = checkLineText(plansToCheck(plans, log.cars, day, mileages))
   const ahead = aheadLineText(plansAhead(plans, log.cars, day, mileages), day, mileages)

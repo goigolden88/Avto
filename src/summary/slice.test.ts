@@ -308,8 +308,24 @@ describe('планы, у которых «пора», — во «внимани�
     const passed = plan('passed', { odometer: 9000 })
     const stale = [entry('L', 'C1', { date: addDays(DAY, -120), odometer: 4000 }), ...LOG.slice(0, 3)]
     const data = { cars: CARS, entries: stale, plans: [passed] }
-    expect(plansToCheck(data.plans, data.cars, DAY, mileagesOf(stale, DAY))).toEqual([passed])
+    expect(plansToCheck(data.plans, data.cars, DAY, mileagesOf(stale, data.cars, DAY))).toEqual([passed])
     expect(dueOf([passed], stale)).toBeUndefined()
+  })
+
+  it('машина на паузе (Р-50): по пробегу — ни «пора», ни вперёд, по сроку — есть; причины в файле нет', () => {
+    const cars = CARS.map((each) => (each.id === 'C1' ? { ...each, pauses: [{ from: addDays(DAY, -5), why: 'в гараже у Семёныча' }] } : each))
+    const plans = [plan('reached', { odometer: 9000 }), plan('far', { odometer: 12_000 }), YESTERDAY, TOMORROW]
+    const data = { ...DATA, cars, entries: LOG, plans }
+    const file = checkSummary(buildSummary(summary(data, DAY), data, DAY))
+    expect(file.attention.map((item) => [item.key, item.count])).toEqual([['plans.due', 1]])
+    expect(file.ahead?.items.map((item) => item.key)).toEqual(['plan.tomorrow'])
+    expect(JSON.stringify(file)).not.toContain('гараж')
+    // Без паузы те же планы: пробег дошёл — «пора», не дошёл — вперёд.
+    const riding = checked(plans)
+    expect(riding.attention.map((item) => item.count)).toEqual([2])
+    expect(riding.ahead?.items).toHaveLength(2)
+    // Траты, пробег и цена километра — те же с паузой и без.
+    expect(file.periods).toEqual(riding.periods)
   })
 
   it('архив, удалённая машина, машины нет, удалённый и сделанный план — не считаются', () => {
