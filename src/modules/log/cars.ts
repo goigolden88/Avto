@@ -8,7 +8,9 @@
  */
 
 import type { Car, Entry } from '../../app/model.ts'
+import type { DateStr } from '../../shared/core/dates.ts'
 import { numberInput, parseNumber } from './numbers.ts'
+import { pauseOn } from './pauses.ts'
 
 /** Вместо названия, когда записи есть, а её машины нет: приехала синхронизацией раньше. */
 export const MISSING_CAR = 'машина не найдена'
@@ -58,6 +60,21 @@ export function sortCars(cars: readonly Car[]): Car[] {
 /** Машины для выбора у новой записи: не удалённые и не в архиве. */
 export function activeCars(cars: readonly Car[]): Car[] {
   return sortCars(cars).filter((car) => !car.archived)
+}
+
+/**
+ * Машины для выбора в форме записи, плана и поездки: активные, по порядку; на
+ * паузе в день `day` — с пометкой (Р-51). Машина правки `carId`, ушедшая
+ * в архив или ещё не приехавшая, остаётся в выборе последней: иначе правка
+ * молча пересадила бы запись. Новому архивную не выбрать.
+ */
+export function carOptions(cars: readonly Car[], carId: string, day: DateStr): { id: string; name: string }[] {
+  const options = activeCars(cars).map((car) => ({ id: car.id, name: pauseOn(car, day) ? `${car.name} — на паузе` : car.name }))
+  if (carId !== '' && !options.some((option) => option.id === carId)) {
+    const car = cars.find((each) => each.id === carId && !each.deleted)
+    options.push({ id: carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
+  }
+  return options
 }
 
 /** Выбирать главную есть смысл, только когда активных машин две и больше. */

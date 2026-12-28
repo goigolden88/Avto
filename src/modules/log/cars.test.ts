@@ -6,10 +6,12 @@ import {
   buildCar,
   canChooseMain,
   carDraftOf,
+  carOptions,
   defaultCarId,
   deletionOf,
   EMPTY_CAR,
   entriesOf,
+  MISSING_CAR,
   sortCars,
 } from './cars.ts'
 
@@ -83,6 +85,30 @@ describe('списки машин', () => {
   it('главную выбирают, только когда активных две и больше', () => {
     expect(canChooseMain(cars)).toBe(true)
     expect(canChooseMain([car('C1'), car('C2', { archived: true })])).toBe(false)
+  })
+})
+
+describe('выбор машины в форме', () => {
+  const day = '2026-12-28'
+  const cars = [
+    car('C1', { name: 'Солярис' }),
+    car('C2', { name: 'Нива', archived: true, pauses: [{ from: '2026-11-01' }] }),
+    car('C3', { name: 'Старая', deleted: true }),
+    car('C4', { name: 'Мамина' }),
+  ]
+  const names = (list: readonly Car[], carId: string, on = day) => carOptions(list, carId, on).map((each) => each.name)
+
+  it('новой записи архивную не выбрать; у записи архивной она остаётся в выборе — пометка одна, и на паузе', () => {
+    expect(names(cars, 'C1')).toEqual(['Солярис', 'Мамина'])
+    expect(names(cars, 'C2')).toEqual(['Солярис', 'Мамина', 'Нива — в архиве'])
+    expect(names(cars, 'C3')).toEqual(['Солярис', 'Мамина', MISSING_CAR])
+    expect(names(cars, '')).toEqual(['Солярис', 'Мамина'])
+  })
+
+  it('на паузе — с пометкой и на прежнем месте; кончилась — без пометки (Р-51)', () => {
+    const paused = [car('C1', { name: 'Солярис', pauses: [{ from: '2026-11-01', to: day }] }), car('C4', { name: 'Мамина' })]
+    expect(names(paused, 'C4')).toEqual(['Солярис — на паузе', 'Мамина'])
+    expect(names(paused, 'C4', '2026-12-29')).toEqual(['Солярис', 'Мамина'])
   })
 })
 

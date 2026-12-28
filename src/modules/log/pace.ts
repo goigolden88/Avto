@@ -18,7 +18,7 @@
  */
 
 import type { Car, Entry } from '../../app/model.ts'
-import { plural, type DateStr, type Period } from '../../shared/core/dates.ts'
+import { daysBetween, plural, type DateStr, type Period } from '../../shared/core/dates.ts'
 import { formatNumber } from './numbers.ts'
 import { odometersOf, readingDay, sinceReset, type Reading } from './odometer.ts'
 import { dayAfterRiding, pauseOn, ridingDays, standsOf } from './pauses.ts'
@@ -41,8 +41,11 @@ export const PACE_NEED_TEXT = 'три показания за месяц'
 /** Последнее показание старше стольких дней — темпа нет. */
 export const PACE_STALE_DAYS = 45
 
-/** Темп и его основание: по скольким показаниям и с какого дня. */
-export type Pace = { perDay: number; count: number; from: DateStr }
+/**
+ * Темп и его основание: по скольким показаниям и с какого дня. `stood` — сколько
+ * дней паузы между крайними показаниями в делитель не вошло; их нет — нет и поля.
+ */
+export type Pace = { perDay: number; count: number; from: DateStr; stood?: number }
 
 /** Последнее взятое показание, темп и стоянки машины: по ним — пробег и день. */
 export type Paced = { last: Reading; pace: Pace; stands: readonly Period[]; why?: undefined }
@@ -74,7 +77,8 @@ function paceOf(readings: readonly Reading[], stands: readonly Period[]): Pace |
   const spent = daysOf(first)
   if (!first || segment.length < PACE_MIN_READINGS || spent < PACE_MIN_DAYS) return 'few'
   if (last.km <= first.km) return 'flat'
-  return { perDay: (last.km - first.km) / spent, count: segment.length, from: first.date }
+  const stood = daysBetween(first.date, last.date) - spent
+  return { perDay: (last.km - first.km) / spent, count: segment.length, from: first.date, ...(stood > 0 && { stood }) }
 }
 
 /** Пробег машины по взятым показаниям `taken` на день `day`. Машины нет: ещё не приехала — пауз не знаем. */
@@ -113,10 +117,16 @@ export function dayOfKm(km: number, { last, pace, stands }: Paced): DateStr {
   return dayAfterRiding(last.date, Math.min(FAREST_DAYS, Math.ceil((km - last.km) / pace.perDay)), stands)
 }
 
-/** Основание темпа: «по 14 показаниям с 03.06, 38 км в день». */
-export function paceText({ perDay, count, from }: Pace, day: DateStr): string {
+/** Рядом с темпом, в отрезок которого попала пауза: «без 134 дней паузы» — после «без» родительный. */
+function stoodText(stood: number): string {
+  return `без ${stood} ${plural(stood, ['дня', 'дней', 'дней'])} паузы`
+}
+
+/** Основание темпа; попала стоянка — сказано и о ней, иначе число не сойдётся с ручным счётом:«по 14 показаниям с 03.06, 38 км в день». */
+export function paceText({ perDay, count, from, stood }: Pace, day: DateStr): string {
   const speed = perDay < 1 ? 'меньше 1' : formatNumber(perDay, 0)
-  return `по ${count} ${plural(count, ['показанию', 'показаниям', 'показаниям'])} с ${readingDay(from, day)}, ${speed} км в день`
+  const known = `по ${count} ${plural(count, ['показанию', 'показаниям', 'показаниям'])} с ${readingDay(from, day)}, ${speed} км в день`
+  return stood === undefined ? known : `${known}, ${stoodText(stood)}`
 }
 
 /** Показаний хватает, а машина по ним стояла. */

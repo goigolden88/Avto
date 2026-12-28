@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import { db } from '../app/core.ts'
 import type { Car, Entry } from '../app/model.ts'
 import { UNDO_HINT } from '../deleted.ts'
-import { activeCars, MISSING_CAR } from '../modules/log/cars.ts'
+import { carOptions } from '../modules/log/cars.ts'
 import {
   buildEntry,
   checkDraft,
@@ -24,11 +24,13 @@ import {
 } from '../modules/log/entries.ts'
 import { FUEL_HINTS, MISMATCH_PERCENT, type FuelField } from '../modules/log/fuel.ts'
 import { formatMoney, formatNumber, parseNumber } from '../modules/log/numbers.ts'
+import { endPause, pauseToAsk, type PauseAnswer } from '../modules/log/pauses.ts'
 import { nowIso, today } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { notSaved, useOnce } from '../shared/ui/once.ts'
 import { useEdited } from './useEdited.ts'
+import { usePauseAsk } from './usePauseAsk.tsx'
 import { useYearAsk } from './useYearAsk.tsx'
 
 /** Текстовые поля вида — строкой ввода. */
@@ -54,7 +56,8 @@ const NUMBER_FIELDS: readonly KindField[] = ['liters', 'price', 'amount', 'odome
  * предупреждение — сохраняется всё равно, как введено (Р-06). Бак до и
  * после — процентами, по желанию (Р-25). Пробег, который не сходится
  * с соседними записями машины, — тоже предупреждение, под полем (Р-33).
- * Далёкий год — вопрос с галочкой по «Сохранить» (Р-46). Правка пишет только
+ * Далёкий год — вопрос с галочкой по «Сохранить» (Р-46), новая заправка на
+ * паузе — вопрос, снять ли её (Р-51). Правка пишет только
  * изменённое — поверх свежей записи (Р-49).
  *
  * Чего не хватает, видно после первого «Сохранить»: кричать «нет суммы»
@@ -96,13 +99,10 @@ export function EntryForm({
   const odometerNote = odometerWarning(draft, base?.id ?? newId, entries, today())
   const fuelOf = (carId: string) => cars.find((car) => car.id === carId)?.fuel
 
-  // В выборе — активные машины. Машина записи, ушедшая в архив или ещё не
-  // приехавшая, остаётся в выборе: иначе правка молча пересадила бы запись.
-  const options = activeCars(cars).map((car) => ({ id: car.id, name: car.name }))
-  if (draft.carId !== '' && !options.some((option) => option.id === draft.carId)) {
-    const car = cars.find((each) => each.id === draft.carId)
-    options.push({ id: draft.carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
-  }
+  // Только у новой записи и без ошибок в ней: сначала они.
+  const car = cars.find((each) => each.id === draft.carId)
+  const standing = base || !car || check.errors.length > 0 ? null : pauseToAsk(draft, car, today())
+  const pause = usePauseAsk(car && standing ? { car, pause: standing } : null, busy, (answer) => save({ answer }))
 
   /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
@@ -116,12 +116,13 @@ export function EntryForm({
     }
   }
 
-  function save(revive = false) {
+  function save({ revive = false, answer }: { revive?: boolean; answer?: PauseAnswer } = {}) {
     setTried(true)
     edit.forget()
+    pause.forget()
     const build = (from: EntryDraft) => buildEntry(from, edit.opened, newId, nowIso())
     const made = build(draft)
-    if (!made.ok || !year.passes()) return
+    if (!made.ok || !year.passes() || !pause.passes(answer)) return
     const clean = build(edit.start)
     void run(async () => {
       const saved = await edit.save(made.entry, {
@@ -129,6 +130,8 @@ export function EntryForm({
         together: ENTRY_TOGETHER,
         revive,
       })
+      // После записи: сбой посреди — «Сохранить» ещё раз перепишет её же, а пауза без заправки не пропадёт.
+      if (saved && answer === 'end') await db.update('cars', saved.carId, (fresh) => endPause(fresh, saved.date, today()))
       if (saved) await onSaved?.(saved)
       return saved
     })
@@ -288,7 +291,7 @@ export function EntryForm({
             setDraft(withCar(draft, event.target.value, fuelOf(draft.carId), fuelOf(event.target.value)))
           }
         >
-          {options.map((option) => (
+          {carOptions(cars, draft.carId, today()).map((option) => (
             <option key={option.id} value={option.id}>
               {option.name}
             </option>
@@ -336,10 +339,11 @@ export function EntryForm({
         result={edit.result}
         names={entryNames(draft.kind)}
         // Удалили и машину — возвращать записи не к чему.
-        onRevive={cars.some((car) => car.id === draft.carId) ? () => save(true) : undefined}
+        onRevive={cars.some((car) => car.id === draft.carId) ? () => save({ revive: true }) : undefined}
         onClose={() => edit.close(onDone)}
       />
       {!asking && year.question}
+      {pause.question}
 
       {asking && base ? (
         <div className="panel confirm">

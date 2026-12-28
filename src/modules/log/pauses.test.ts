@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { Car, Pause } from '../../app/model.ts'
+import type { Car, EntryKind, Pause } from '../../app/model.ts'
 import { applyEdit } from '../../shared/core/edited.ts'
 import { buildCar, carDraftOf } from './cars.ts'
+import { KINDS } from './entries.ts'
 import { farDates } from './far.ts'
 import {
   buildPause,
@@ -14,8 +15,10 @@ import {
   pauseDates,
   pauseDraftOf,
   pauseOn,
+  pauseQuestion,
   pausesOf,
   pauseText,
+  pauseToAsk,
   savePause,
   TO_BEFORE,
   TO_WRONG,
@@ -59,6 +62,39 @@ describe('на паузе ли машина', () => {
   it('словами — без причины: этот текст уходит в «Спросить ИИ»', () => {
     expect(pauseText(OPEN)).toBe('на паузе с 01.11.2026')
     expect(pauseText({ from: '2026-11-01', to: '2027-03-15', why: 'в гараже' })).toBe('на паузе с 01.11.2026 по 15.03.2027')
+  })
+})
+
+describe('заправка на паузе — Р-51', () => {
+  const asks = (on: Car | undefined, date = day, kind: EntryKind = 'fuel') => pauseToAsk({ kind, date }, on, day)
+
+  it('спрашивает, когда дата — в паузе, которая идёт сегодня: открытой и с концом впереди', () => {
+    expect(asks(car([WINTER, OPEN]))).toEqual(OPEN)
+    expect(asks(car([WINTER, OPEN]), OPEN.from)).toEqual(OPEN)
+    const ahead = { ...OPEN, to: '2027-03-15' }
+    expect(asks(car([ahead]), '2026-12-01')).toEqual(ahead)
+    // Последний день стоянки — сегодня: ещё стоит.
+    expect(asks(car([{ ...OPEN, to: day }]))).toEqual({ ...OPEN, to: day })
+  })
+
+  it('не спрашивает: дата до паузы, после неё или в уже кончившейся; паузы нет, даты нет', () => {
+    expect(asks(car([WINTER, OPEN]), '2026-10-31')).toBeNull()
+    expect(asks(car([WINTER, OPEN]), '2026-01-10')).toBeNull()
+    expect(asks(car([{ ...OPEN, to: '2026-12-27' }]))).toBeNull()
+    expect(asks(car([{ ...OPEN, to: '2026-12-27' }]), '2026-12-20')).toBeNull()
+    expect(asks(car([{ ...OPEN, to: '2027-03-15' }]), '2027-03-16')).toBeNull()
+    expect(asks(car())).toBeNull()
+    expect(asks(car([OPEN]), '')).toBeNull()
+  })
+
+  it('не спрашивает: другой вид, машина в архиве или не нашлась', () => {
+    for (const kind of KINDS.filter((each) => each !== 'fuel')) expect(asks(car([OPEN]), day, kind), kind).toBeNull()
+    expect(asks({ ...car([OPEN]), archived: true })).toBeNull()
+    expect(asks(undefined)).toBeNull()
+  })
+
+  it('вопрос называет машину и день, причину — нет', () => {
+    expect(pauseQuestion(car([OPEN]), OPEN)).toBe('«Солярис» на паузе с 01.11.2026. Снять паузу?')
   })
 })
 
@@ -136,6 +172,24 @@ describe('паузы в машине', () => {
     expect(endPause(car([WINTER, { from: day }]), day)).toEqual(car([WINTER]))
     expect(endPause(car([WINTER]), day)).toEqual(car([WINTER]))
     expect(pauseOn(endPause(car([OPEN]), day), day)).toBeNull()
+  })
+
+  it('снять по заправке: последний день — днём раньше её; в день заправки началась — убрана; прошлая рядом цела', () => {
+    expect(endPause(car([WINTER, OPEN]), '2026-12-20', day)).toEqual(car([WINTER, { ...OPEN, to: '2026-12-19' }]))
+    expect(endPause(car([{ ...OPEN, to: '2027-03-15' }]), '2026-12-20', day)).toEqual(car([{ ...OPEN, to: '2026-12-19' }]))
+    expect(endPause(car([WINTER, OPEN]), OPEN.from, day)).toEqual(car([WINTER]))
+    // Прошлая кончилась накануне, стоянка началась встык.
+    const before = { from: '2026-10-01', to: '2026-10-31' }
+    expect(endPause(car([before, OPEN]), OPEN.from, day)).toEqual(car([before]))
+    // Заправка завтрашним числом: сегодня машина ещё стоит.
+    expect(endPause(car([OPEN]), '2026-12-29', day)).toEqual(car([{ ...OPEN, to: day }]))
+  })
+
+  it('снять по заправке, а паузу тем временем сняли или удалили — машина прежняя', () => {
+    const lifted = car([WINTER, { ...OPEN, to: '2026-12-27' }])
+    expect(endPause(lifted, '2026-12-20', day)).toBe(lifted)
+    expect(endPause(lifted, day, day)).toBe(lifted)
+    expect(endPause(car(), day, day)).toEqual(car())
   })
 
   it('правка названия паузу не теряет — и поставленную тем временем в другом окне', () => {

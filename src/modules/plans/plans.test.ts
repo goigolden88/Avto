@@ -34,7 +34,6 @@ import {
   odometerDate,
   odometerText,
   PLAN_TOGETHER,
-  planCarOptions,
   planDates,
   planDraftOf,
   plansAhead,
@@ -348,11 +347,6 @@ describe('машина плана', () => {
     expect(carLabel('car-1', cars)).toBe('Солярис')
     expect(carLabel('car-2', cars)).toBe('Нива · в архиве')
     expect(carLabel('car-3', cars)).toBe('машина не найдена')
-  })
-
-  it('новому плану архивную не выбрать; у плана архивной она остаётся в выборе', () => {
-    expect(planCarOptions(cars, 'car-1').map((each) => each.name)).toEqual(['Солярис'])
-    expect(planCarOptions(cars, 'car-2').map((each) => each.name)).toEqual(['Солярис', 'Нива — в архиве'])
   })
 })
 

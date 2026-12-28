@@ -5,14 +5,14 @@
  * одной машины не пересекаются.
  *
  * Здесь — что считать паузой, на паузе ли машина, сколько дней ездили без
- * стоянок (их берёт темп, `pace.ts`), форма паузы и правка списка поверх
- * свежей машины. Испорченная пауза (приехала синхронизацией: не дата, конец
+ * стоянок (их берёт темп, `pace.ts`), форма паузы, правка списка поверх
+ * свежей машины и вопрос у заправки на паузе (Р-51). Испорченная пауза (приехала синхронизацией: не дата, конец
  * раньше начала) — не пауза: не видна и не считается, но в записи остаётся.
  *
  * Чистые функции, без React и без базы.
  */
 
-import type { Car, Pause } from '../../app/model.ts'
+import type { Car, Entry, Pause } from '../../app/model.ts'
 import { addDays, daysBetween, formatDate, isDateStr, type DateStr, type Period } from '../../shared/core/dates.ts'
 import { sameValue } from '../../shared/core/edited.ts'
 import type { FormDate } from './far.ts'
@@ -198,12 +198,38 @@ export function dropPause(car: Car, was: Pause): Car | string {
 }
 
 /**
- * «Снять паузу» в день `day`: последний день стоянки — вчера; началась
- * сегодня — паузы не было. Не на паузе — машина прежняя.
+ * «Снять паузу» в день `day`: последний день стоянки — днём раньше; началась в
+ * этот же день — паузы не было. Снимается пауза, которая идёт сегодня (`now`):
+ * по заправке `day` бывает и раньше (Р-51). Не на паузе — машина прежняя.
  */
-export function endPause(car: Car, day: DateStr): Car {
+export function endPause(car: Car, day: DateStr, now: DateStr = day): Car {
   const end = addDays(day, -1)
   return pausesOf(car)
-    .filter((pause) => isOn(pause, day))
+    .filter((pause) => isOn(pause, day) && isOn(pause, now))
     .reduce((next, pause) => replaced(next, pause, pause.from > end ? undefined : { ...pause, to: end }), car)
+}
+
+// ─── Заправка на паузе (Р-51) ──────────────────────────────────────────────
+
+/** Ответ на вопрос: снять паузу или оставить. Запись сохраняют оба. */
+export type PauseAnswer = 'end' | 'keep'
+
+export const PAUSE_ANSWERS: readonly { answer: PauseAnswer; label: string }[] = [
+  { answer: 'end', label: 'Сохранить и снять паузу' },
+  { answer: 'keep', label: 'Сохранить, пауза остаётся' },
+]
+
+/**
+ * Пауза, о которой спросить перед новой записью: заправка датой внутри паузы,
+ * которая идёт сегодня (`now`), — скорее всего, машина снова ездит. Другой вид,
+ * день вне паузы, пауза уже кончилась, машина в архиве — null.
+ */
+export function pauseToAsk(entry: Pick<Entry, 'kind' | 'date'>, car: Car | undefined, now: DateStr): Pause | null {
+  if (entry.kind !== 'fuel' || !car || car.archived) return null
+  return pausesOf(car).find((pause) => isOn(pause, entry.date) && isOn(pause, now)) ?? null
+}
+
+/** ««Солярис» на паузе с 01.11.2026. Снять паузу?» */
+export function pauseQuestion(car: Car, pause: Pause): string {
+  return `«${car.name}» ${pauseText(pause)}. Снять паузу?`
 }

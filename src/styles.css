@@ -208,6 +208,23 @@
   margin: 0;
 }
 
+/* «Снять паузу?» у заправки (Р-51): подъезжая в окно, вопрос встаёт над нижней
+   панелью и полосой жестов, а не под ними. Ответы — рядом, на телефоне — друг под другом. */
+.pause-ask {
+  scroll-margin-block: 5rem calc(var(--tabs-height) + env(safe-area-inset-bottom, 0px) + 0.75rem);
+}
+
+.pause-ask__answers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 8px;
+}
+
+/* На узком телефоне надпись — в две строки: им нужен воздух сверху и снизу. */
+.pause-ask__answers .btn {
+  padding-block: 0.375rem;
+}
+
 .main-car {
   margin-top: 16px;
 }

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Car, Point, Route, Trip } from '../app/model.ts'
 import { UNDO_HINT } from '../deleted.ts'
-import { activeCars, defaultCarId, MISSING_CAR } from '../modules/log/cars.ts'
+import { activeCars, carOptions, defaultCarId, MISSING_CAR } from '../modules/log/cars.ts'
 import {
   basisText,
   hourText,
@@ -930,11 +930,7 @@ function TripForm({
     routes.push({ id: draft.routeId, name: 'маршрут не найден' })
   }
 
-  const carOptions = activeCars(cars).map((car) => ({ id: car.id, name: car.name }))
-  if (draft.carId !== '' && !carOptions.some((option) => option.id === draft.carId)) {
-    const car = cars.find((each) => each.id === draft.carId && !each.deleted)
-    carOptions.push({ id: draft.carId, name: car ? `${car.name} — в архиве` : MISSING_CAR })
-  }
+  const options = carOptions(cars, draft.carId, today())
 
   /** `null` — форме есть что сказать, она остаётся. */
   async function run(work: () => Promise<unknown>) {
@@ -991,12 +987,12 @@ function TripForm({
         <span>Минут в пути</span>
         <input name="trip-minutes" value={draft.minutes} inputMode="numeric" autoComplete="off" onChange={text('minutes')} />
       </label>
-      {carOptions.length > 0 && (
+      {options.length > 0 && (
         <label className="field">
           <span>Машина</span>
           <select name="trip-car" value={draft.carId} onChange={text('carId')}>
             <option value="">без машины</option>
-            {carOptions.map((option) => (
+            {options.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.name}
               </option>

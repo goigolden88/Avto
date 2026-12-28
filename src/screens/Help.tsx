@@ -6,6 +6,7 @@ import { FUEL_FIELDS, MISMATCH_PERCENT } from '../modules/log/fuel.ts'
 import { formatNumber } from '../modules/log/numbers.ts'
 import { MAX_KM_PER_DAY, SUSPECT_TEXT } from '../modules/log/odometer.ts'
 import { PACE_FLAT_TEXT, PACE_NEED_TEXT, PACE_STALE_DAYS } from '../modules/log/pace.ts'
+import { PAUSE_ANSWERS } from '../modules/log/pauses.ts'
 import { CHEAP_SPAN, EARLY_TEXT, RESET_TEXT } from '../modules/log/stats.ts'
 import { MIN_MONTHS } from '../modules/log/year.ts'
 import { KIND_TEXTS, PLACE_KIND_LABELS, PLACE_KINDS, type PlaceKind } from '../modules/parking/kinds.ts'
@@ -48,7 +49,8 @@ const TANK_TEXT = listText(TANK_MARKS.map((mark) => mark.label))
 const PLACE_KINDS_TEXT = listText(PLACE_KINDS.map((kind) => PLACE_KIND_LABELS[kind]), 'или')
 const resultsText = (kind: PlaceKind) => listText(RESULTS.map((result) => KIND_TEXTS[kind].results[result]), 'или')
 const TERMS_TEXT = listText(TERMS.map((term) => TERM_LABELS[term]), 'или')
-const WARN_TEXT = `${WARN_DAYS} ${plural(WARN_DAYS, ['день', 'дня', 'дней'])}`
+const PAUSE_ANSWERS_TEXT = listText(PAUSE_ANSWERS.map((each) => each.label), 'или')
+const WARN_TEXT =`${WARN_DAYS} ${plural(WARN_DAYS, ['день', 'дня', 'дней'])}`
 /** После «старше» — родительный: «45 дней», «31 дня». */
 const STALE_TEXT = `${PACE_STALE_DAYS} ${plural(PACE_STALE_DAYS, ['дня', 'дней', 'дней'])}`
 const TEST_TEXT = `${TEST_SECONDS} ${plural(TEST_SECONDS, ['секунду', 'секунды', 'секунд'])}`
@@ -205,6 +207,10 @@ export function Help() {
           срока плана вперёд — {yearsText(FAR_AHEAD_YEARS.term)}. Правите старую запись, а дату не трогали — вопроса нет.
         </p>
         <p>
+          Машина на паузе так и названа в списке — «на паузе»; записать на неё можно что угодно. У новой заправки с датой
+          внутри этой паузы «Сохранить» спросит, снять ли её: {PAUSE_ANSWERS_TEXT} — заправку сохранят обе кнопки. Снимете — последним днём стоянки станет день перед заправкой.
+        </p>
+        <p>
           «{fieldLabel('consumption', 'fuel')}» — с бортового компьютера, по желанию: по чекам расход не считается.
         </p>
         <p>
@@ -288,7 +294,8 @@ export function Help() {
         <p>
           Ориентир по пробегу: пробег на сегодня и дату приложение считает само — по показаниям из журнала, вписывать
           пробег каждый день не нужно. Дата примерная: одна дальняя поездка её сдвинет, а летний темп не знает зимы.
-          Под ней — по скольким показаниям посчитано и сколько километров в день выходит.
+          Под ней — по скольким показаниям посчитано и сколько километров в день выходит; попала в эти дни пауза — и без
+          скольких дней паузы.
         </p>
         <p>
           «{STATE_LABELS.due} по пробегу» — только когда до ориентира дошёл пробег, вписанный в журнал. По расчёту уже
@@ -451,11 +458,11 @@ export function Help() {
           Машина стоит — зимует или ждёт ремонта — нажмите на неё и «Поставить на паузу»: «С» — первый день, не позже
           сегодня; «По» — последний день стоянки, не знаете — оставьте пустым; причина — по желанию. На паузе приложение
           не просит пробег и не торопит с планами по километрам, а о сроках напоминает. Записи, поездки и планы
-          заводятся как обычно, «Итоги» и цена километра те же.
+          заводятся как обычно, в выборе машины она названа «на паузе»; «Итоги» и цена километра те же.
         </p>
         <p>
-          «Снять паузу» — последним днём стоянки станет вчера; пауза, начатая сегодня, пропадёт совсем. Вписан последний
-          день — на следующий машина снимется с паузы сама. Прошлые паузы — в форме машины: нажмите, чтобы поправить или
+          «Снять паузу» — последним днём стоянки станет вчера; пауза, начатая сегодня, пропадёт совсем. Забыли снять и
+          заправились — о паузе спросит сама запись. Вписан последний день — на следующий машина снимется с паузы сама. Прошлые паузы — в форме машины: нажмите, чтобы поправить или
           удалить; их дни не считаются днями езды. Причина остаётся в приложении: ни в «Спросить ИИ», ни в файл итогов
           она не идёт.
         </p>
